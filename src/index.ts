@@ -4,8 +4,8 @@ import { createGameServer, listenGameServer } from './server.ts'
 
 const { host, port } = getServerConfig()
 const gameConfig = loadGameConfig()
-if (gameConfig.bots.enabled) console.warn('Bot settings are placeholders: online bots are not implemented')
-const server = createGameServer(gameConfig)
+const debug = process.env.SET_SAIL_DEBUG === '1' && process.env.NODE_ENV !== 'production'
+const server = createGameServer(gameConfig, debug)
 await listenGameServer(server, port, host)
 const address = server.transport.server?.address()
 if (!address || typeof address === 'string') {

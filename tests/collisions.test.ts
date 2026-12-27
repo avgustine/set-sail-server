@@ -1,13 +1,25 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { isShipPositionFree } from '../src/game/ship/collision/geometry.ts'
-import { moveShips } from '../src/game/ship/collision/motion.ts'
+import { moveShips as moveShipsWithInertia } from '../src/game/ship/collision/motion.ts'
+import type { MotionCommand, MovementInput } from '../src/game/ship/movement.ts'
 import { findFreePosition } from '../src/game/ship/collision/position.ts'
 import { aimShip } from '../src/game/ship/collision/rotation.ts'
 import { loadGameConfig } from '../src/game-config.ts'
 import { collectGold } from '../src/game/world-rewards/gold.ts'
 
 const forward = { movement: { forward: 1, turn: 0 }, speed: 100 }
+
+function moveShips(
+  players: Parameters<typeof moveShipsWithInertia>[0], chests: Parameters<typeof moveShipsWithInertia>[1],
+  inputs: ReadonlyMap<string, { movement: MovementInput, speed: number }>, delta: number, worldHalfSize: number,
+): void {
+  const commands = new Map<string, MotionCommand>([...inputs].map(([id, input]) => [id, {
+    movement: input.movement, speed: input.movement.forward * input.speed,
+    turnSpeed: input.movement.aimAngle === undefined ? 2.4 : 2 * Math.PI,
+  }]))
+  moveShipsWithInertia(players, chests, commands, delta, worldHalfSize)
+}
 
 test('a fast ship stops at a chest and can reverse away', () => {
   const ship = { x: 0, z: 10, angle: 0, scale: 1 }
@@ -17,6 +29,19 @@ test('a fast ship stops at a chest and can reverse away', () => {
   assert.ok(Math.abs(ship.z - 3.3) < 2e-6)
   assert.ok(isShipPositionFree(ship, players.values(), chests, 120))
   moveShips(players, chests, new Map([['ship', { movement: { forward: -1, turn: 0 }, speed: 2 }]]), 1, 120)
+  assert.ok(Math.abs(ship.z - 5.3) < 2e-6)
+})
+
+test('collisions remove blocked momentum and allow reversing away', () => {
+  const ship = { x: 0, z: 5, angle: 0, scale: 1 }
+  const command: MotionCommand = { movement: { forward: 0, turn: 0 }, speed: 10, turnSpeed: 2.4 }
+  const players = new Map([['ship', ship]])
+  const commands = new Map([['ship', command]])
+  moveShipsWithInertia(players, [{ x: 0, z: 0 }], commands, 1, 120)
+  assert.ok(Math.abs(ship.z - 3.3) < 2e-6)
+  assert.ok(Math.abs(command.speed) < 1e-8)
+  command.speed = -2
+  moveShipsWithInertia(players, [{ x: 0, z: 0 }], commands, 1, 120)
   assert.ok(Math.abs(ship.z - 5.3) < 2e-6)
 })
 

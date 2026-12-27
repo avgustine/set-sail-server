@@ -4,6 +4,32 @@ export interface MovementInput {
   aimAngle?: number
 }
 
+export interface MotionCommand {
+  movement: MovementInput
+  speed: number
+  turnSpeed: number
+}
+
+export function updateSpeed(
+  speed: number, forward: number, maxSpeed: number, acceleration: number, deceleration: number, delta: number,
+): number {
+  const target = forward * maxSpeed
+  const reversing = speed * target < 0
+  const desired = reversing ? 0 : target
+  const rate = Math.abs(desired) > Math.abs(speed) ? acceleration : deceleration
+  const change = Math.min(Math.abs(desired - speed), rate * delta)
+  return speed + Math.sign(desired - speed) * change
+}
+
+export function targetHeading(angle: number, input: MovementInput, turnSpeed: number, delta: number): number {
+  const difference = input.aimAngle === undefined
+    ? input.turn * turnSpeed * delta
+    : Math.atan2(Math.sin(input.aimAngle - angle), Math.cos(input.aimAngle - angle))
+  const limit = turnSpeed * delta
+  const next = angle + Math.max(-limit, Math.min(limit, difference))
+  return Math.atan2(Math.sin(next), Math.cos(next))
+}
+
 interface ShipPosition {
   x: number
   z: number
@@ -29,13 +55,4 @@ export function readMovement(value: unknown): MovementInput | undefined {
       !Number.isFinite(aimAngle) || Math.abs(aimAngle) > Math.PI))
   ) return undefined
   return aimAngle === undefined ? { forward, turn } : { forward, turn, aimAngle }
-}
-
-export function moveShip(ship: ShipPosition, input: MovementInput, delta: number, worldHalfSize: number, speed: number): void {
-  const angle = input.aimAngle ?? ship.angle + input.turn * 2.4 * delta
-  ship.angle = Math.atan2(Math.sin(angle), Math.cos(angle))
-  const distance = input.forward * speed * delta
-  ship.x -= Math.sin(ship.angle) * distance
-  ship.z -= Math.cos(ship.angle) * distance
-  clampShipPosition(ship, worldHalfSize)
 }

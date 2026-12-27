@@ -8,8 +8,8 @@ import { sampleWeatherAt } from '../src/game/weather/weather.ts'
 import { OceanRoom } from '../src/rooms/ocean/ocean-room.ts'
 import { createGameServer, listenGameServer } from '../src/server.ts'
 
-async function waitFor(predicate: () => boolean, description: string): Promise<void> {
-  const deadline = Date.now() + 5000
+async function waitFor(predicate: () => boolean, description: string, timeout = 5000): Promise<void> {
+  const deadline = Date.now() + timeout
   while (Date.now() < deadline) {
     if (predicate()) return
     await delay(20)
@@ -21,7 +21,8 @@ test('clients and late joiners receive authoritative weather and updates', async
   const logs: string[] = []
   t.mock.method(console, 'info', (message: string) => { logs.push(message) })
   const config = loadGameConfig(undefined, null)
-  const server = createGameServer({ ...config, goldCount: 0, chests: { ...config.chests, count: 0 } })
+  const server = createGameServer({ ...config, goldCount: 0,
+    events: { hurricane: { ...config.events.hurricane, count: 0 } }, chests: { ...config.chests, count: 0 } })
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()
   assert.ok(address && typeof address !== 'string')
@@ -31,14 +32,16 @@ test('clients and late joiners receive authoritative weather and updates', async
     await Promise.all(rooms.map((room) => room.leave()))
     await server.gracefullyShutdown(false)
   })
+
   const first = await client.joinOrCreate('ocean', { name: 'First' })
   rooms.push(first)
   const second = await client.joinOrCreate('ocean', { name: 'Second' })
   rooms.push(second)
   const serverRoom = matchMaker.getLocalRoomById(first.roomId)
   assert.ok(serverRoom instanceof OceanRoom)
-  await waitFor(() => first.state?.weather?.weights?.size === 3 &&
-    second.state?.weather?.weights?.size === 3, 'weather snapshot')
+  const weatherCount = Object.keys(config.weather).length
+  await waitFor(() => first.state?.weather?.weights?.size === weatherCount &&
+    second.state?.weather?.weights?.size === weatherCount, 'weather snapshot')
   assert.equal(first.state.weather.zoneSize, 40)
   assert.deepEqual([...first.state.weather.weights], [...second.state.weather.weights])
   assert.equal(first.state.weather.weights.get('sunny'), config.weather.sunny.chance)
@@ -64,6 +67,6 @@ test('clients and late joiners receive authoritative weather and updates', async
     first.state.weather.previousSeed === 0x80000000 && second.state.weather.previousSeed === 0x80000000, 'weather update')
   const late = await client.joinOrCreate('ocean', { name: 'Late' })
   rooms.push(late)
-  await waitFor(() => late.state?.weather?.seed === 0xffffffff && late.state.weather.weights.size === 3, 'late weather snapshot')
+  await waitFor(() => late.state?.weather?.seed === 0xffffffff && late.state.weather.weights.size === weatherCount, 'late weather snapshot')
   assert.deepEqual(sampleWeatherAt(late.state.weather, -63, 24), serverRoom.weatherAt(-63, 24))
 })

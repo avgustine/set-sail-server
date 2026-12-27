@@ -27,6 +27,29 @@ export interface ScatteringCoin {
 const SPAWN_DISTANCE = 7
 const SCATTER_DURATION = 0.6
 
+export function grantGold(
+  player: Collector, amount: number, others: Iterable<Collector>, worldHalfSize: number,
+  stages: readonly ShipStageConfig[], chests: Iterable<Position>,
+): boolean {
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw new RangeError('Gold amount must be a positive safe integer')
+  const gold = player.gold + amount
+  const stage = getShipStage(gold, stages)
+  const position = stage.index === player.stage ? undefined : findFreePosition(
+    { x: player.x, z: player.z, angle: player.angle, scale: stage.scale }, others, chests, worldHalfSize,
+  )
+  if (stage.index !== player.stage && !position) return false
+  player.gold = gold
+  if (position) {
+    player.x = position.x
+    player.z = position.z
+    player.stage = stage.index
+    player.scale = stage.scale
+    player.maxHealth = stage.maxHealth
+    player.health = stage.maxHealth
+  }
+  return true
+}
+
 export function collectGold(
   coins: Map<string, Position>, players: Map<string, Collector>, worldHalfSize: number, stages: readonly ShipStageConfig[],
   chests: Iterable<Position>,
@@ -49,25 +72,13 @@ export function collectGold(
       }
     }
     if (winner) {
-      const stage = getShipStage(winner.gold + 1, stages)
-      const position = stage.index === winner.stage ? undefined : findFreePosition(
-        { x: winner.x, z: winner.z, angle: winner.angle, scale: stage.scale },
+      if (!grantGold(
+        winner, 1,
         [...players].filter(([id]) => id !== winnerId).map(([, player]) => player),
-        obstacles, worldHalfSize,
-      )
-      if (stage.index !== winner.stage && !position) continue
+        worldHalfSize, stages, obstacles,
+      )) continue
       coins.delete(coinId)
       collected.push(coinId)
-      winner.gold++
-      if (stage.index !== winner.stage) {
-        if (!position) throw new Error('Missing position for ship growth')
-        winner.x = position.x
-        winner.z = position.z
-        winner.stage = stage.index
-        winner.scale = stage.scale
-        winner.maxHealth = stage.maxHealth
-        winner.health = stage.maxHealth
-      }
     }
   }
   return collected

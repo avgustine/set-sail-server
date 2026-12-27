@@ -7,6 +7,7 @@ export const Player = schema({
   angle: t.number(),
   gold: t.number(),
   health: t.number(),
+  burning: t.boolean(),
   maxHealth: t.number(),
   stage: t.number(),
   scale: t.number(),
@@ -32,12 +33,24 @@ export const Projectile = schema({
   angle: t.number(),
 })
 
+export const Hurricane = schema({
+  x: t.number(),
+  z: t.number(),
+  eyeRadius: t.number(),
+  wallRadius: t.number(),
+  outerRadius: t.number(),
+  phase: t.float64(),
+  angularVelocity: t.float64(),
+  category: t.uint8(),
+})
+
 export const Weather = schema({
   zoneSize: t.number(),
   previousSeed: t.uint32(),
   seed: t.uint32(),
   progress: t.float64(),
   weights: t.map('float64'),
+  hurricanes: t.map(Hurricane),
 })
 
 export const OceanState = schema({

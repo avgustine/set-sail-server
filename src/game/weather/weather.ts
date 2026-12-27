@@ -1,8 +1,20 @@
 import type { GameConfig } from '../../game-config.ts'
+import { Hurricane } from '../../rooms/ocean/state.ts'
 
 export const WEATHER_ZONE_SIZE = 40
 export const WEATHER_CHANGE_MS = 90_000
 export const WEATHER_TRANSITION_MS = 10_000
+
+export interface HurricaneSnapshot {
+  x: number
+  z: number
+  eyeRadius: number
+  wallRadius: number
+  outerRadius: number
+  phase: number
+  angularVelocity: number
+  category: number
+}
 
 export interface WeatherSnapshot {
   zoneSize: number
@@ -10,10 +22,12 @@ export interface WeatherSnapshot {
   seed: number
   progress: number
   weights: ReadonlyMap<string, number>
+  hurricanes?: ReadonlyMap<string, HurricaneSnapshot>
 }
 
-interface MutableWeather extends Omit<WeatherSnapshot, 'weights'> {
+interface MutableWeather extends Omit<WeatherSnapshot, 'weights' | 'hurricanes'> {
   weights: Map<string, number>
+  hurricanes: Map<string, HurricaneSnapshot>
 }
 
 export interface WeatherZoneChange {
@@ -26,6 +40,22 @@ export interface WeatherZoneChange {
 function smoothstep(value: number): number {
   const clamped = Math.max(0, Math.min(1, value))
   return clamped * clamped * (3 - 2 * clamped)
+}
+
+export function hurricaneInfluence(weather: WeatherSnapshot, x: number, z: number) {
+  let noEyes = 1
+  let noWalls = 1
+  let noCategoryWalls = 1
+  for (const hurricane of weather.hurricanes?.values() ?? []) {
+    const distance = Math.hypot(x - hurricane.x, z - hurricane.z)
+    const eye = 1 - smoothstep((distance - hurricane.eyeRadius * 0.7) / (hurricane.eyeRadius * 0.3))
+    const wall = 1 - smoothstep((distance - hurricane.wallRadius) / (hurricane.outerRadius - hurricane.wallRadius))
+    noEyes *= 1 - eye
+    noWalls *= 1 - wall
+    noCategoryWalls *= 1 - wall * hurricane.category / 5
+  }
+  return { sunny: 1 - noEyes, storm: noEyes * (1 - noWalls), background: noEyes * noWalls,
+    frequency: noEyes * (1 - noCategoryWalls) }
 }
 
 function zoneRandom(seed: number, x: number, z: number): number {
@@ -78,6 +108,15 @@ export function sampleWeatherAt(weather: WeatherSnapshot, x: number, z: number):
       result.set(name, (result.get(name) ?? 0) + contribution)
     }
   }
+  if (weather.hurricanes?.size) {
+    const { sunny, storm, background } = hurricaneInfluence(weather, x, z)
+    for (const [name, weight] of result) {
+      if (background === 0) result.delete(name)
+      else result.set(name, weight * background)
+    }
+    if (sunny > 0) result.set('sunny', (result.get('sunny') ?? 0) + sunny)
+    if (storm > 0) result.set('thunderstorm', (result.get('thunderstorm') ?? 0) + storm)
+  }
   return result
 }
 
@@ -104,8 +143,10 @@ export function createWeatherSystem(
   now: number,
   random: () => number = Math.random,
   onChange?: (initial: boolean) => void,
+  options?: { hurricane: GameConfig['events']['hurricane'], worldHalfSize: number },
 ) {
   state.zoneSize = WEATHER_ZONE_SIZE
+  state.hurricanes.clear()
   state.weights.clear()
   for (const [name, setting] of Object.entries(config)) state.weights.set(name, setting.chance)
   if (![...state.weights.values()].some((weight) => weight > 0)) {
@@ -117,6 +158,39 @@ export function createWeatherSystem(
   state.progress = 1
   let nextChange = now + WEATHER_CHANGE_MS
   let transitionStarted = now - WEATHER_TRANSITION_MS
+  let nextId = 0
+  let debugId: string | undefined
+  const starts = new Map<string, number>()
+  const naturalIds = new Set<string>()
+
+  function addHurricane(x: number, z: number, category: number, time: number): string {
+    const id = String(nextId++)
+    const hurricane = new Hurricane()
+    Object.assign(hurricane, {
+      x, z, eyeRadius: 20, wallRadius: 40, outerRadius: 65,
+      phase: 0, angularVelocity: 0.16 * category, category,
+    })
+    state.hurricanes.set(id, hurricane)
+    starts.set(id, time)
+    return id
+  }
+
+  function generateHurricanes(time: number): void {
+    state.hurricanes.clear()
+    starts.clear()
+    naturalIds.clear()
+    debugId = undefined
+    if (!options) return
+    const { count, rarity, categoryUpTo } = options.hurricane
+    for (let slot = 0; slot < count; slot++) {
+      if (random() >= rarity) continue
+      const x = (random() * 2 - 1) * options.worldHalfSize
+      const z = (random() * 2 - 1) * options.worldHalfSize
+      const category = 1 + Math.floor(random() * categoryUpTo)
+      naturalIds.add(addHurricane(x, z, category, time))
+    }
+  }
+  generateHurricanes(now)
   onChange?.(true)
 
   function update(time: number): void {
@@ -124,14 +198,34 @@ export function createWeatherSystem(
       state.previousSeed = state.seed
       state.seed = nextSeed()
       transitionStarted = nextChange
+      generateHurricanes(nextChange)
       nextChange += WEATHER_CHANGE_MS
       onChange?.(false)
     }
     state.progress = Math.max(0, Math.min(1, (time - transitionStarted) / WEATHER_TRANSITION_MS))
+    for (const [id, hurricane] of state.hurricanes) {
+      const start = starts.get(id)
+      if (start !== undefined) hurricane.phase = ((time - start) / 1000 * hurricane.angularVelocity) % (2 * Math.PI)
+    }
   }
 
   return {
     update,
     sampleAt: (x: number, z: number) => sampleWeatherAt(state, x, z),
+    spawnHurricane: (x: number, z: number, time: number) => {
+      if (debugId !== undefined) {
+        state.hurricanes.delete(debugId)
+        starts.delete(debugId)
+      } else if (state.hurricanes.size >= Math.max(1, options?.hurricane.count ?? 0)) {
+        const id = naturalIds.values().next().value
+        if (id !== undefined) {
+          state.hurricanes.delete(id)
+          starts.delete(id)
+          naturalIds.delete(id)
+        }
+      }
+      const category = 1 + Math.floor(random() * (options?.hurricane.categoryUpTo ?? 1))
+      debugId = addHurricane(x, z, category, time)
+    },
   }
 }

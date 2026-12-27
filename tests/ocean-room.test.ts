@@ -59,6 +59,14 @@ test('two clients share authoritative movement and disconnect cleanly', async (t
   const firstPlayer = serverRoom.state.players.get(first.sessionId)
   const secondPlayer = serverRoom.state.players.get(second.sessionId)
   assert.ok(firstPlayer && secondPlayer)
+  await waitFor(() => first.state.players.get(first.sessionId)?.burning === false &&
+    second.state.players.get(first.sessionId)?.burning === false, 'initial non-burning state')
+  firstPlayer.burning = true
+  await waitFor(() => first.state.players.get(first.sessionId)?.burning === true &&
+    second.state.players.get(first.sessionId)?.burning === true, 'shared burning state')
+  firstPlayer.burning = false
+  await waitFor(() => first.state.players.get(first.sessionId)?.burning === false &&
+    second.state.players.get(first.sessionId)?.burning === false, 'shared extinguished state')
   const initialFirstGold = firstPlayer.gold
   const initialSecondGold = secondPlayer.gold
   const coinId = serverRoom.state.coins.keys().next().value
@@ -108,6 +116,10 @@ test('two clients share authoritative movement and disconnect cleanly', async (t
   await waitFor(() => second.state.players.get(first.sessionId).z < initialZ - 0.5, 'movement on the other client')
   first.send('move', { forward: 0, turn: 0 })
   await delay(150)
+  const coastingZ = second.state.players.get(first.sessionId).z
+  await delay(150)
+  assert.ok(second.state.players.get(first.sessionId).z < coastingZ)
+  await delay(1200)
   const stoppedZ = second.state.players.get(first.sessionId).z
   await delay(150)
   assert.equal(second.state.players.get(first.sessionId).z, stoppedZ)
@@ -115,8 +127,8 @@ test('two clients share authoritative movement and disconnect cleanly', async (t
   const secondInitialX = first.state.players.get(second.sessionId).x
   second.send('move', { forward: 1, turn: 0, aimAngle: Math.PI / 2 })
   await waitFor(() => first.state.players.get(second.sessionId).x < secondInitialX - 0.5, 'second player movement')
-  assert.ok(Math.abs(first.state.players.get(second.sessionId).angle - Math.PI / 2) < 0.001)
-  await delay(1200)
+  await waitFor(() => Math.abs(first.state.players.get(second.sessionId).angle - Math.PI / 2) < 0.001, 'gradual mouse turn')
+  await delay(2500)
   const timedOutX = first.state.players.get(second.sessionId).x
   await delay(200)
   assert.equal(first.state.players.get(second.sessionId).x, timedOutX)
@@ -132,11 +144,12 @@ test('two clients share authoritative movement and disconnect cleanly', async (t
     delay(5000, undefined, { ref: false }).then(() => { throw new Error('Timed out waiting for invalid input error') }),
   ])
   assert.match(invalid.message ?? '', /Invalid movement input/)
-  await delay(150)
+  await delay(1500)
   const invalidStoppedZ = second.state.players.get(first.sessionId).z
   await delay(150)
   assert.equal(second.state.players.get(first.sessionId).z, invalidStoppedZ)
 
+  second.reconnection.enabled = false
   second.connection.close()
   rooms.pop()
   await waitFor(() => first.state.players.size === 1, 'player disconnection')

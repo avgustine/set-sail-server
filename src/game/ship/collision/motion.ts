@@ -1,9 +1,10 @@
-import { clampShipPosition, moveShip, type MovementInput } from '../movement.ts'
+import { clampShipPosition, targetHeading, type MotionCommand } from '../movement.ts'
 import { chestBox, EPSILON, shipBox, sweep, type CollisionShip, type Point } from './geometry.ts'
 import { rotateShip } from './rotation.ts'
 
 interface MovingShip {
   ship: CollisionShip
+  command: MotionCommand | undefined
   dx: number
   dz: number
 }
@@ -45,7 +46,7 @@ function resolveContact(contact: Contact): void {
 
 export function moveShips(
   players: ReadonlyMap<string, CollisionShip>, chests: Iterable<Point>,
-  inputs: ReadonlyMap<string, { movement: MovementInput, speed: number }>, delta: number, worldHalfSize: number,
+  inputs: ReadonlyMap<string, MotionCommand>, delta: number, worldHalfSize: number,
 ): void {
   const ordered = [...players].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
   const ships = ordered.map(([, ship]) => ship)
@@ -53,14 +54,13 @@ export function moveShips(
   for (const [id, ship] of ordered) {
     const input = inputs.get(id)
     if (!input) continue
-    const candidate = { x: ship.x, z: ship.z, angle: ship.angle, scale: ship.scale }
-    moveShip(candidate, input.movement, delta, worldHalfSize, input.speed)
-    rotateShip(ship, candidate.angle, ships, obstacles, worldHalfSize)
+    const angle = targetHeading(ship.angle, input.movement, input.turnSpeed, delta)
+    rotateShip(ship, angle, ships, obstacles, worldHalfSize)
   }
   const moving: MovingShip[] = ordered.map(([id, ship]) => {
     const input = inputs.get(id)
-    const distance = input ? input.movement.forward * input.speed * delta : 0
-    return { ship, dx: -Math.sin(ship.angle) * distance, dz: -Math.cos(ship.angle) * distance }
+    const distance = input ? input.speed * delta : 0
+    return { ship, command: input, dx: -Math.sin(ship.angle) * distance, dz: -Math.cos(ship.angle) * distance }
   })
 
   let remaining = 1
@@ -104,7 +104,7 @@ export function moveShips(
       clampShipPosition(item.ship, worldHalfSize)
     }
     remaining *= 1 - fraction
-    if (!earliest) return
+    if (!earliest) break
     resolveContact(earliest)
     stationaryContacts = fraction <= EPSILON ? stationaryContacts + 1 : 0
     if (stationaryContacts >= 16) {
@@ -115,4 +115,11 @@ export function moveShips(
     }
   }
   if (remaining > EPSILON) console.error('Unable to resolve all ship collisions in one tick')
+  if (delta > 0) {
+    for (const item of moving) {
+      if (item.command) {
+        item.command.speed = (-Math.sin(item.ship.angle) * item.dx - Math.cos(item.ship.angle) * item.dz) / delta
+      }
+    }
+  }
 }

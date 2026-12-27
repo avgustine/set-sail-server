@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { collectGold, findGoldSpawn } from '../src/game/world-rewards/gold.ts'
+import { collectGold, findGoldSpawn, grantGold } from '../src/game/world-rewards/gold.ts'
 import { getShipStage } from '../src/game/ship/stages.ts'
 import { loadGameConfig } from '../src/game-config.ts'
 
@@ -81,4 +81,21 @@ test('growth restores health only at thresholds, expands collection and respects
   collectGold(coins, players, 120, stages, [])
   assert.deepEqual([ship.gold, ship.stage, ship.scale, ship.health, ship.maxHealth], [50, 2, 1.6, 300, 300])
   assert.equal(ship.x, 116.8)
+})
+
+test('gold grants apply growth atomically and do not heal without a stage change', () => {
+  const ship = player(0, 0)
+  ship.health = 20
+  assert.equal(grantGold(ship, 25, [], 120, stages, []), true)
+  assert.deepEqual([ship.gold, ship.stage, ship.health], [25, 1, 200])
+  ship.health = 50
+  assert.equal(grantGold(ship, 1, [], 120, stages, []), true)
+  assert.deepEqual([ship.gold, ship.stage, ship.health], [26, 1, 50])
+  assert.equal(grantGold(ship, 25, [], 120, stages, []), true)
+  assert.deepEqual([ship.gold, ship.stage, ship.health], [51, 2, 300])
+
+  const blocked = player(0, 0)
+  const initial = { ...blocked }
+  assert.equal(grantGold(blocked, 25, [], 3, stages, [{ x: 0, z: 0 }]), false)
+  assert.deepEqual(blocked, initial)
 })

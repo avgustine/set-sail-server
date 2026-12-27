@@ -65,6 +65,27 @@ function intersectionTime(
   return entry <= exit ? entry : Infinity
 }
 
+export function hasTargetAhead(
+  id: string, player: CombatPlayer, players: Iterable<[string, CombatPlayer]>, chests: Iterable<Chest>,
+): boolean {
+  const weapon = getWeapon(player.weaponId)
+  const range = weapon.muzzleOffset * player.scale + weapon.speed * weapon.lifetime
+  const endX = player.x - Math.sin(player.angle) * range
+  const endZ = player.z - Math.cos(player.angle) * range
+  for (const [otherId, other] of players) {
+    if (otherId !== id && other.health > 0 && intersectionTime(
+      player.x, player.z, endX, endZ, other,
+      SHIP_HALF_WIDTH * other.scale, SHIP_HALF_LENGTH * other.scale, weapon.radius,
+    ) !== Infinity) return true
+  }
+  for (const chest of chests) {
+    if (intersectionTime(
+      player.x, player.z, endX, endZ, chest, CHEST_HALF_WIDTH, CHEST_HALF_LENGTH, weapon.radius,
+    ) !== Infinity) return true
+  }
+  return false
+}
+
 export function createCombat(
   players: EntityMap<CombatPlayer>,
   projectiles: EntityMap<Projectile>,

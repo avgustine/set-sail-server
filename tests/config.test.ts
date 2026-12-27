@@ -25,12 +25,13 @@ test('game config accepts zero counts and validates all settings', () => {
   assert.deepEqual(parseGameConfig({
     ...config, goldCount: 0, mapSize: 40,
     chests: { count: 3, respawnSeconds: 0.5, rewardMin: 0, rewardMax: 5 },
-    bots: { enabled: true, count: 4 },
+    bots: { ...config.bots, enabled: true, count: 4, respawnSeconds: 0.5 },
   }), {
-    mapSize: 40, goldCount: 0, ships: config.ships, weather: config.weather,
+    mapSize: 40, goldCount: 0, ships: config.ships, weather: config.weather, events: config.events,
     chests: { count: 3, respawnSeconds: 0.5, rewardMin: 0, rewardMax: 5 },
-    bots: { enabled: true, count: 4 },
+    bots: { ...config.bots, enabled: true, count: 4, respawnSeconds: 0.5 },
   })
+
   for (const value of [
     { ...config, mapSize: 19 },
     { ...config, mapSize: 10001 },
@@ -38,6 +39,14 @@ test('game config accepts zero counts and validates all settings', () => {
     { ...config, goldCount: 1.5 },
     { ...config, goldCount: 10001 },
     { ...config, bots: { enabled: 'true', count: 0 } },
+    { ...config, bots: { ...config.bots, respawnSeconds: -1 } },
+    { ...config, bots: { ...config.bots, respawnSeconds: Infinity } },
+    { ...config, bots: { ...config.bots, respawnSeconds: 86401 } },
+    { ...config, bots: { ...config.bots, botNames: [] } },
+    { ...config, bots: { ...config.bots, botNames: [' '] } },
+    { ...config, bots: { ...config.bots, botNames: ['a'.repeat(22)] } },
+    { ...config, bots: { ...config.bots, botNames: ['Zeus', 1] } },
+    { ...config, bots: { ...config.bots, botNames: 'Zeus' } },
     { ...config, chests: { ...config.chests, respawnSeconds: -1 } },
     { ...config, chests: { ...config.chests, rewardMin: -1 } },
     { ...config, chests: { ...config.chests, rewardMax: 1.5 } },
@@ -46,6 +55,21 @@ test('game config accepts zero counts and validates all settings', () => {
     { ...config, unknown: 1 },
     { ...config, chests: { ...config.chests, respawn: 2 } },
   ]) assert.throws(() => parseGameConfig(value))
+})
+
+test('hurricane event settings validate independent probability and category bounds', () => {
+  const config = loadGameConfig(undefined, null)
+  assert.deepEqual(config.events.hurricane, { count: 2, rarity: 0.05, categoryUpTo: 5 })
+  for (const setting of [
+    { count: 0, rarity: 0, categoryUpTo: 1 }, { count: 3, rarity: 1, categoryUpTo: 5 },
+  ]) assert.deepEqual(parseGameConfig({ ...config, events: { hurricane: setting } }).events.hurricane, setting)
+  for (const invalid of [
+    { count: -1 }, { count: 1.5 }, { count: 10001 }, { rarity: -0.01 }, { rarity: 1.01 },
+    { rarity: NaN }, { categoryUpTo: 0 }, { categoryUpTo: 6 }, { categoryUpTo: 1.5 }, { extra: true },
+  ]) assert.throws(() => parseGameConfig({
+    ...config, events: { hurricane: { ...config.events.hurricane, ...invalid } },
+  }), /events\.hurricane/)
+  assert.throws(() => parseGameConfig({ ...config, events: { hurricane: null } }), /events\.hurricane/)
 })
 
 test('ship stages require three ordered thresholds and valid speed and cannons', () => {
@@ -60,6 +84,9 @@ test('ship stages require three ordered thresholds and valid speed and cannons',
     stages.map((stage, i) => i === 2 ? { ...stage, goldRequired: 24 } : stage),
     stages.map((stage, i) => i === 0 ? { ...stage, speed: -1 } : stage),
     stages.map((stage, i) => i === 0 ? { ...stage, speed: Infinity } : stage),
+    stages.map((stage, i) => i === 0 ? { ...stage, acceleration: 0 } : stage),
+    stages.map((stage, i) => i === 1 ? { ...stage, deceleration: -1 } : stage),
+    stages.map((stage, i) => i === 2 ? { ...stage, turnSpeed: Infinity } : stage),
     stages.map((stage, i) => i === 0 ? { ...stage, cannons: 0 } : stage),
     stages.map((stage, i) => i === 0 ? { ...stage, cannons: 1.5 } : stage),
     stages.map((stage, i) => i === 0 ? { ...stage, cannons: 101 } : stage),
@@ -110,6 +137,18 @@ test('local config overrides nested settings and validates the merged result', a
   assert.deepEqual(config.bots, base.bots)
   assert.deepEqual(config.ships.sailShip.stages, stages)
   assert.deepEqual(loadGameConfig(baseUrl, null), base)
+
+  await writeFile(localPath, JSON.stringify({ bots: { enabled: true, count: 2, respawnSeconds: 3 } }))
+  assert.deepEqual(loadGameConfig(baseUrl).bots, { ...base.bots, enabled: true, count: 2, respawnSeconds: 3 })
+
+  await writeFile(localPath, JSON.stringify({ bots: { botNames: [' Zeus ', 'Hera'] } }))
+  assert.deepEqual(loadGameConfig(baseUrl).bots.botNames, ['Zeus', 'Hera'])
+
+  await writeFile(localPath, JSON.stringify({
+    ships: { sailShip: { stages: base.ships.sailShip.stages.map(({ goldRequired, speed, cannons }) =>
+      ({ goldRequired, speed, cannons })) } },
+  }))
+  assert.deepEqual(loadGameConfig(baseUrl).ships.sailShip.stages, base.ships.sailShip.stages)
 
   for (const local of [
     { chests: { rewardMin: base.chests.rewardMax + 1 } },

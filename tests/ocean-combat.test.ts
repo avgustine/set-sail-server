@@ -119,6 +119,7 @@ test('clients share projectiles and health, and a destroyed ship leaves the room
   lateShip.z = 80
   lateShip.angle = 0
   late.send('move', { forward: 0, turn: 0, aimAngle: Math.PI / 2 })
+  await waitFor(() => Math.abs(lateShip.angle - Math.PI / 2) < 0.001, 'gradual aim before firing')
   late.send('fire')
   await waitFor(() => [...attacker.state.projectiles.values()]
     .some((shot) => shot.ownerId === late.sessionId), 'departing player projectile')

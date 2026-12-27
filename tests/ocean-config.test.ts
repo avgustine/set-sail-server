@@ -117,7 +117,7 @@ test('local ship stages control growth, movement and volleys on the server', asy
   room.send('fire')
   await waitFor(() => serverRoom.state.projectiles.size === 4, 'configured four-cannon volley')
   await delay(200)
-  assert.ok(ship.z < -3, `expected configured movement speed, got z=${ship.z}`)
+  assert.ok(ship.z < -0.05 && ship.z > -3, `expected gradual acceleration, got z=${ship.z}`)
 
   const secondCoin = serverRoom.state.coins.values().next().value
   assert.ok(secondCoin)
@@ -125,7 +125,8 @@ test('local ship stages control growth, movement and volleys on the server', asy
   secondCoin.z = ship.z
   await waitFor(() => ship.stage === 2, 'configured second threshold')
   assert.equal(ship.gold, 2)
+  await delay(1000)
   const stoppedAt = ship.z
-  await delay(200)
+  await delay(150)
   assert.equal(ship.z, stoppedAt)
 })

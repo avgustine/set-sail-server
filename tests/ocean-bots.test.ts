@@ -1,0 +1,222 @@
+import assert from 'node:assert/strict'
+import { setTimeout as delay } from 'node:timers/promises'
+import test from 'node:test'
+import { matchMaker } from '@colyseus/core'
+import { Client } from '@colyseus/sdk'
+import { loadGameConfig } from '../src/game-config.ts'
+import { OceanRoom } from '../src/rooms/ocean/ocean-room.ts'
+import { Chest, GoldCoin, Player } from '../src/rooms/ocean/state.ts'
+import { createGameServer, listenGameServer } from '../src/server.ts'
+
+async function waitFor(predicate: () => boolean, description: string): Promise<void> {
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline) {
+    if (predicate()) return
+    await delay(20)
+  }
+  throw new Error(`Timed out waiting for ${description}`)
+}
+
+test('disabled bots do not spawn even when a count is configured', async (t) => {
+  const config = loadGameConfig(undefined, null)
+  const server = createGameServer({
+    ...config, goldCount: 0, weather: { sunny: { chance: 1 } },
+    chests: { ...config.chests, count: 0 },
+    bots: { ...config.bots, enabled: false, count: 2, respawnSeconds: 0 },
+  })
+  await listenGameServer(server, 0, '127.0.0.1')
+  const address = server.transport.server?.address()
+  assert.ok(address && typeof address !== 'string')
+  const client = new Client(`http://127.0.0.1:${address.port}`)
+  const room = await client.joinOrCreate('ocean', { name: 'Sailor' })
+  t.after(async () => {
+    await room.leave()
+    await server.gracefullyShutdown(false)
+  })
+  await waitFor(() => room.state?.players?.size === 1, 'human player')
+  await delay(200)
+  assert.equal(room.state.players.size, 1)
+})
+
+test('bots share the room, respawn after the configured delay and disappear with the last human', async (t) => {
+  const config = loadGameConfig(undefined, null)
+  const server = createGameServer({
+    ...config, goldCount: 0, weather: { sunny: { chance: 1 } },
+    chests: { ...config.chests, count: 0 },
+    bots: { ...config.bots, enabled: true, count: 2, respawnSeconds: 0.8, botNames: ['Ares'] },
+  })
+  await listenGameServer(server, 0, '127.0.0.1')
+  const address = server.transport.server?.address()
+  assert.ok(address && typeof address !== 'string')
+  const client = new Client(`http://127.0.0.1:${address.port}`)
+  const rooms: Awaited<ReturnType<typeof client.joinOrCreate>>[] = []
+  t.after(async () => {
+    await Promise.all(rooms.map((room) => room.leave()))
+    await server.gracefullyShutdown(false)
+  })
+
+  const first = await client.joinOrCreate('ocean', { name: 'First' })
+  rooms.push(first)
+  const serverRoom = matchMaker.getLocalRoomById(first.roomId)
+  assert.ok(serverRoom instanceof OceanRoom)
+  await waitFor(() => first.state?.players?.size === 3, 'two shared bots')
+  const botIds = [...serverRoom.state.players.keys()].filter((id) => id !== first.sessionId)
+  assert.equal(botIds.length, 2)
+  const botId = botIds[0]!
+  const bot = serverRoom.state.players.get(botId)!
+  const otherBot = serverRoom.state.players.get(botIds[1]!)!
+  assert.equal(bot.name, 'Ares 🤖')
+  assert.equal(first.state.players.get(botId).name, 'Ares 🤖')
+  const human = serverRoom.state.players.get(first.sessionId)!
+  let destroyedAt = 0
+  let respawnedAt = 0
+  const deletePlayer = serverRoom.state.players.delete.bind(serverRoom.state.players)
+  const setPlayer = serverRoom.state.players.set.bind(serverRoom.state.players)
+  t.mock.method(serverRoom.state.players, 'delete', (id: string) => {
+    if (id === botId) destroyedAt = performance.now()
+    return deletePlayer(id)
+  })
+  t.mock.method(serverRoom.state.players, 'set', (id: string, player: InstanceType<typeof Player>) => {
+    if (id !== botId && player.name === bot.name && respawnedAt === 0) respawnedAt = performance.now()
+    return setPlayer(id, player)
+  })
+  human.x = human.z = 0
+  human.angle = 0
+  bot.x = 0
+  bot.z = -10
+  bot.angle = 0
+  otherBot.x = otherBot.z = 80
+  otherBot.angle = 0
+
+  async function destroy(id: string): Promise<void> {
+    for (const health of [75, 50, 25, 0]) {
+      first.send('fire')
+      await waitFor(() => health === 0
+        ? !serverRoom.state.players.has(id)
+        : serverRoom.state.players.get(id)?.health === health, `bot health ${health}`)
+      if (health !== 0) await delay(320)
+    }
+  }
+
+  await destroy(botId)
+  await delay(200)
+  assert.equal(serverRoom.state.players.size, 2)
+  await waitFor(() => serverRoom.state.players.size === 3, 'bot respawn')
+  const respawnId = [...serverRoom.state.players.keys()].find((id) =>
+    id !== first.sessionId && id !== botIds[1])
+  assert.ok(respawnId && respawnId !== botId)
+  assert.ok(destroyedAt > 0 && respawnedAt - destroyedAt >= 800)
+  assert.equal(serverRoom.state.players.get(respawnId)?.name, bot.name)
+  const second = await client.joinOrCreate('ocean', { name: 'Second' })
+  rooms.push(second)
+  await waitFor(() => second.state?.players?.size === 4 && second.state.players.has(respawnId), 'late bot snapshot')
+  assert.equal(second.state.players.get(respawnId).name, 'Ares 🤖')
+  const secondHuman = serverRoom.state.players.get(second.sessionId)!
+  secondHuman.x = secondHuman.z = -80
+  const respawned = serverRoom.state.players.get(respawnId)!
+  respawned.x = 0
+  respawned.z = -10
+  respawned.angle = 0
+  await destroy(respawnId)
+  await first.leave()
+  rooms.splice(rooms.indexOf(first), 1)
+  await waitFor(() => serverRoom.state.players.size === 2, 'remaining human and bot')
+  await second.leave()
+  rooms.splice(rooms.indexOf(second), 1)
+  await waitFor(() => serverRoom.state.players.size === 0, 'all bots removed')
+  await delay(1000)
+  assert.equal(serverRoom.state.players.size, 0)
+})
+
+test('bots collect coins and shoot ships and chests using the authoritative simulation', async (t) => {
+  const config = loadGameConfig(undefined, null)
+  const server = createGameServer({
+    ...config, goldCount: 0, weather: { sunny: { chance: 1 } },
+    chests: { ...config.chests, count: 0 },
+    bots: { ...config.bots, enabled: true, count: 1, respawnSeconds: 1 },
+  })
+  await listenGameServer(server, 0, '127.0.0.1')
+  const address = server.transport.server?.address()
+  assert.ok(address && typeof address !== 'string')
+  const client = new Client(`http://127.0.0.1:${address.port}`)
+  const room = await client.joinOrCreate('ocean', { name: 'Sailor' })
+  t.after(async () => {
+    await room.leave()
+    await server.gracefullyShutdown(false)
+  })
+  const serverRoom = matchMaker.getLocalRoomById(room.roomId)
+  assert.ok(serverRoom instanceof OceanRoom)
+  const human = serverRoom.state.players.get(room.sessionId)!
+  const bot = [...serverRoom.state.players].find(([id]) => id !== room.sessionId)?.[1]
+  assert.ok(bot)
+  bot.x = bot.z = 0
+  bot.angle = 0
+  human.x = 0
+  human.z = -25
+  const coin = new GoldCoin()
+  coin.x = 0
+  coin.z = -8
+  serverRoom.state.coins.set('test', coin)
+  await waitFor(() => human.health < human.maxHealth, 'bot hitting a ship ahead')
+  human.x = human.z = 80
+  await waitFor(() => bot.gold === 1 && !serverRoom.state.coins.has('test'), 'bot collecting a coin')
+
+  const chest = new Chest()
+  chest.x = bot.x
+  chest.z = bot.z - 20
+  chest.hits = 0
+  serverRoom.state.chests.set('test', chest)
+  await waitFor(() => !serverRoom.state.chests.has('test'), 'bot destroying a chest')
+})
+
+test('bots shoot other bots and are removed when the last human is destroyed', async (t) => {
+  const config = loadGameConfig(undefined, null)
+  const server = createGameServer({
+    ...config, goldCount: 0, weather: { sunny: { chance: 1 } },
+    chests: { ...config.chests, count: 0 },
+    bots: { ...config.bots, enabled: true, count: 2, respawnSeconds: 1 },
+  })
+  await listenGameServer(server, 0, '127.0.0.1')
+  const address = server.transport.server?.address()
+  assert.ok(address && typeof address !== 'string')
+  const client = new Client(`http://127.0.0.1:${address.port}`)
+  const room = await client.joinOrCreate('ocean', { name: 'Sailor' })
+  let connected = true
+  const left = new Promise<void>((resolve) => room.onLeave(() => {
+    connected = false
+    resolve()
+  }))
+  room.onMessage('projectile_hit', () => {})
+  room.onMessage('game_over', () => {})
+  t.after(async () => {
+    if (connected) await room.leave()
+    await server.gracefullyShutdown(false)
+  })
+  const serverRoom = matchMaker.getLocalRoomById(room.roomId)
+  assert.ok(serverRoom instanceof OceanRoom)
+  const human = serverRoom.state.players.get(room.sessionId)!
+  const bots = [...serverRoom.state.players].filter(([id]) => id !== room.sessionId).map(([, bot]) => bot)
+  assert.equal(bots.length, 2)
+  const attacker = bots[0]!
+  const target = bots[1]!
+  human.x = human.z = 80
+  attacker.x = attacker.z = 0
+  attacker.angle = 0
+  target.x = 0
+  target.z = -12
+  target.angle = 0
+  await waitFor(() => target.health < target.maxHealth, 'bot hitting another bot')
+  assert.equal(attacker.health, attacker.maxHealth)
+
+  target.x = target.z = -80
+  human.x = 0
+  human.z = -12
+  human.health = 25
+  await Promise.race([
+    left,
+    delay(5000, undefined, { ref: false }).then(() => { throw new Error('Timed out waiting for human death') }),
+  ])
+  await waitFor(() => serverRoom.state.players.size === 0, 'bots removed after the last human dies')
+  await delay(1100)
+  assert.equal(serverRoom.state.players.size, 0)
+})

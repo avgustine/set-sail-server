@@ -3,9 +3,9 @@ import { WebSocketTransport } from '@colyseus/ws-transport'
 import { loadGameConfig, type GameConfig } from './game-config.ts'
 import { OceanRoom } from './rooms/ocean/ocean-room.ts'
 
-export function createGameServer(config: GameConfig = loadGameConfig()) {
+export function createGameServer(config: GameConfig = loadGameConfig(), debug = false) {
   return defineServer({
-    rooms: { ocean: defineRoom(OceanRoom, { gameConfig: config }) },
+    rooms: { ocean: defineRoom(OceanRoom, { gameConfig: config, debug }) },
     transport: new WebSocketTransport(),
     greet: false,
     routes: createRouter({

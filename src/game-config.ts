@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs'
 export interface ShipStageConfig {
   goldRequired: number
   speed: number
+  acceleration: number
+  deceleration: number
+  turnSpeed: number
   cannons: number
 }
 
@@ -13,6 +16,7 @@ export interface GameConfig {
     sailShip: { stages: ShipStageConfig[] }
   }
   weather: Record<string, { chance: number }>
+  events: { hurricane: { count: number, rarity: number, categoryUpTo: number } }
   chests: {
     count: number
     respawnSeconds: number
@@ -22,6 +26,8 @@ export interface GameConfig {
   bots: {
     enabled: boolean
     count: number
+    respawnSeconds: number
+    botNames: string[]
   }
 }
 
@@ -43,10 +49,23 @@ function integer(value: unknown, name: string, min: number, max: number): number
   return value
 }
 
+function positiveNumber(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`${name} must be a positive finite number`)
+  }
+  return value
+}
+
 export function parseGameConfig(value: unknown): GameConfig {
-  const config = record(value, 'game', ['mapSize', 'goldCount', 'ships', 'weather', 'chests', 'bots'])
+  const config = record(value, 'game', ['mapSize', 'goldCount', 'ships', 'weather', 'events', 'chests', 'bots'])
+  const events = record(config.events, 'events', ['hurricane'])
+  const hurricane = record(events.hurricane, 'events.hurricane', ['count', 'rarity', 'categoryUpTo'])
+  if (typeof hurricane.rarity !== 'number' || !Number.isFinite(hurricane.rarity) ||
+      hurricane.rarity < 0 || hurricane.rarity > 1) {
+    throw new RangeError('events.hurricane.rarity must be between 0 and 1')
+  }
   const chests = record(config.chests, 'chests', ['count', 'respawnSeconds', 'rewardMin', 'rewardMax'])
-  const bots = record(config.bots, 'bots', ['enabled', 'count'])
+  const bots = record(config.bots, 'bots', ['enabled', 'count', 'respawnSeconds', 'botNames'])
   const ships = record(config.ships, 'ships', ['sailShip'])
   const sailShip = record(ships.sailShip, 'ships.sailShip', ['stages'])
   if (!Array.isArray(sailShip.stages) || sailShip.stages.length !== 3) {
@@ -54,12 +73,18 @@ export function parseGameConfig(value: unknown): GameConfig {
   }
   const stages = sailShip.stages.map((value: unknown, index: number): ShipStageConfig => {
     const name = `ships.sailShip.stages[${index}]`
-    const stage = record(value, name, ['goldRequired', 'speed', 'cannons'])
+    const stage = record(value, name, ['goldRequired', 'speed', 'acceleration', 'deceleration', 'turnSpeed', 'cannons'])
     const goldRequired = integer(stage.goldRequired, `${name}.goldRequired`, 0, Number.MAX_SAFE_INTEGER)
     if (typeof stage.speed !== 'number' || !Number.isFinite(stage.speed) || stage.speed < 0) {
       throw new RangeError(`${name}.speed must be a non-negative finite number`)
     }
-    return { goldRequired, speed: stage.speed, cannons: integer(stage.cannons, `${name}.cannons`, 1, 100) }
+    return {
+      goldRequired, speed: stage.speed,
+      acceleration: positiveNumber(stage.acceleration, `${name}.acceleration`),
+      deceleration: positiveNumber(stage.deceleration, `${name}.deceleration`),
+      turnSpeed: positiveNumber(stage.turnSpeed, `${name}.turnSpeed`),
+      cannons: integer(stage.cannons, `${name}.cannons`, 1, 100),
+    }
   })
   if (stages[0]?.goldRequired !== 0 ||
       stages.some((stage, index) => index > 0 && stage.goldRequired <= stages[index - 1]!.goldRequired)) {
@@ -79,6 +104,15 @@ export function parseGameConfig(value: unknown): GameConfig {
     throw new RangeError('weather must contain at least one positive chance')
   }
   if (typeof bots.enabled !== 'boolean') throw new TypeError('bots.enabled must be a boolean')
+  if (!Array.isArray(bots.botNames) || bots.botNames.length === 0 ||
+      bots.botNames.some((name: unknown) =>
+        typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 21)) {
+    throw new TypeError('bots.botNames must be a non-empty array of names of 1 to 21 characters')
+  }
+  if (typeof bots.respawnSeconds !== 'number' || !Number.isFinite(bots.respawnSeconds) ||
+      bots.respawnSeconds < 0 || bots.respawnSeconds > 86400) {
+    throw new RangeError('bots.respawnSeconds must be between 0 and 86400')
+  }
   if (typeof chests.respawnSeconds !== 'number' || !Number.isFinite(chests.respawnSeconds) ||
       chests.respawnSeconds < 0 || chests.respawnSeconds > 86400) {
     throw new RangeError('chests.respawnSeconds must be between 0 and 86400')
@@ -91,6 +125,11 @@ export function parseGameConfig(value: unknown): GameConfig {
     goldCount: integer(config.goldCount, 'goldCount', 0, 10000),
     ships: { sailShip: { stages } },
     weather,
+    events: { hurricane: {
+      count: integer(hurricane.count, 'events.hurricane.count', 0, 10000),
+      rarity: hurricane.rarity,
+      categoryUpTo: integer(hurricane.categoryUpTo, 'events.hurricane.categoryUpTo', 1, 5),
+    } },
     chests: {
       count: integer(chests.count, 'chests.count', 0, 10000),
       respawnSeconds: chests.respawnSeconds,
@@ -100,6 +139,8 @@ export function parseGameConfig(value: unknown): GameConfig {
     bots: {
       enabled: bots.enabled,
       count: integer(bots.count, 'bots.count', 0, 10000),
+      respawnSeconds: bots.respawnSeconds,
+      botNames: bots.botNames.map((name: string) => name.trim()),
     },
   }
 }
@@ -119,14 +160,17 @@ function readConfig(path: URL, optional = false): unknown {
   }
 }
 
-function mergeConfig(base: unknown, override: unknown): unknown {
+function mergeConfig(base: unknown, override: unknown, path = ''): unknown {
+  if (path === 'ships.sailShip.stages' && Array.isArray(base) && Array.isArray(override)) {
+    return override.map((stage: unknown, index: number) => mergeConfig(base[index], stage, `${path}[${index}]`))
+  }
   if (typeof base !== 'object' || base === null || Array.isArray(base) ||
       typeof override !== 'object' || override === null || Array.isArray(override)) {
     return override
   }
   const entries = new Map(Object.entries(base))
   for (const [key, value] of Object.entries(override)) {
-    entries.set(key, entries.has(key) ? mergeConfig(entries.get(key), value) : value)
+    entries.set(key, entries.has(key) ? mergeConfig(entries.get(key), value, path ? `${path}.${key}` : key) : value)
   }
   return Object.fromEntries(entries)
 }
