@@ -2,11 +2,24 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { collectGold, findGoldSpawn } from '../src/game/world-rewards/gold.ts'
 import { getShipStage } from '../src/game/ship/stages.ts'
+import { loadGameConfig } from '../src/game-config.ts'
+
+const stages = loadGameConfig(undefined, null).ships.sailShip.stages
 
 function player(x: number, z: number, gold = 0) {
-  const stage = getShipStage(gold)
-  return { x, z, gold, health: stage.maxHealth, maxHealth: stage.maxHealth, stage: stage.index, scale: stage.scale }
+  const stage = getShipStage(gold, stages)
+  return { x, z, angle: 0, gold, health: stage.maxHealth, maxHealth: stage.maxHealth, stage: stage.index, scale: stage.scale }
 }
+
+test('default stage thresholds select the requested speeds', () => {
+  for (const [gold, index, speed] of [
+    [0, 0, 11], [24, 0, 11], [25, 1, 10], [49, 1, 10], [50, 2, 9],
+  ]) {
+    const stage = getShipStage(gold, stages)
+    assert.equal(stage.index, index)
+    assert.equal(stage.speed, speed)
+  }
+})
 
 test('one nearest player collects each coin, with stable tie-breaking', () => {
   const coins = new Map([['near', { x: 0, z: 0 }], ['far', { x: 50, z: 50 }]])
@@ -15,7 +28,7 @@ test('one nearest player collects each coin, with stable tie-breaking', () => {
     ['a', player(-1, 0, 3)],
     ['closer', player(0.5, 0, 1)],
   ])
-  collectGold(coins, players, 120)
+  collectGold(coins, players, 120, stages, [])
   assert.equal(players.get('closer')?.gold, 2)
   assert.equal(players.get('a')?.gold, 3)
   assert.equal(coins.has('near'), false)
@@ -23,7 +36,7 @@ test('one nearest player collects each coin, with stable tie-breaking', () => {
 
   players.delete('closer')
   coins.set('tie', { x: 0, z: 0 })
-  collectGold(coins, players, 120)
+  collectGold(coins, players, 120, stages, [])
   assert.equal(players.get('a')?.gold, 4)
   assert.equal(players.get('z')?.gold, 0)
 })
@@ -40,11 +53,11 @@ test('only players within collection radius can collect gold', () => {
   const coins = new Map([['coin', { x: 0, z: 0 }]])
   const ship = player(1.751, 0)
   const players = new Map([['player', ship]])
-  collectGold(coins, players, 120)
+  collectGold(coins, players, 120, stages, [])
   assert.equal(ship.gold, 0)
   assert.equal(coins.size, 1)
   ship.x = 1.75
-  collectGold(coins, players, 120)
+  collectGold(coins, players, 120, stages, [])
   assert.equal(ship.gold, 1)
   assert.equal(coins.size, 0)
 })
@@ -54,18 +67,18 @@ test('growth restores health only at thresholds, expands collection and respects
   ship.health = 25
   const coins = new Map([['first', { x: 118, z: 0 }]])
   const players = new Map([['player', ship]])
-  collectGold(coins, players, 120)
+  collectGold(coins, players, 120, stages, [])
   assert.deepEqual([ship.gold, ship.stage, ship.scale, ship.health, ship.maxHealth], [25, 1, 1.3, 200, 200])
   assert.equal(ship.x, 117.4)
 
   ship.health = 150
   coins.set('second', { x: ship.x - 2.1, z: 0 })
-  collectGold(coins, players, 120)
+  collectGold(coins, players, 120, stages, [])
   assert.equal(ship.gold, 26)
   assert.equal(ship.health, 150)
   ship.gold = 49
   coins.set('third', { x: ship.x, z: 0 })
-  collectGold(coins, players, 120)
+  collectGold(coins, players, 120, stages, [])
   assert.deepEqual([ship.gold, ship.stage, ship.scale, ship.health, ship.maxHealth], [50, 2, 1.6, 300, 300])
   assert.equal(ship.x, 116.8)
 })

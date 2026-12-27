@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createCombat, type CombatPlayer, type Projectile } from '../src/game/weapons/combat.ts'
+import { loadGameConfig } from '../src/game-config.ts'
+
+const stages = loadGameConfig(undefined, null).ships.sailShip.stages
 
 function player(x = 0, z = 0): CombatPlayer {
   return { x, z, angle: 0, health: 100, gold: 0, scale: 1, weaponId: 'cannon' }
@@ -12,15 +15,31 @@ function setup(worldHalfSize = 120) {
   const chests = new Map<string, { x: number, z: number, hits: number }>()
   const hits: [string, string, number][] = []
   const chestHits: string[] = []
+  const impacts: { x: number; z: number }[] = []
   const combat = createCombat(
     players, projectiles,
     () => ({ ownerId: '', weaponId: '', x: 0, z: 0, angle: 0 }),
-    (attacker, target, health) => hits.push([attacker, target, health]),
+    (attacker, target, health, impact) => { hits.push([attacker, target, health]); impacts.push(impact) },
     worldHalfSize,
-    chests, (id) => chestHits.push(id),
+    chests, (id, impact) => { chestHits.push(id); impacts.push(impact) },
+    stages,
   )
-  return { players, projectiles, chests, hits, chestHits, combat }
+  return { players, projectiles, chests, hits, chestHits, impacts, combat }
 }
+
+test('impact coordinates identify the first intersection for ships and chests', () => {
+  for (const kind of ['ship', 'chest'] as const) {
+    const { players, chests, impacts, combat } = setup()
+    players.set('owner', player())
+    if (kind === 'ship') players.set('target', player(0, -6))
+    else chests.set('target', { x: 0, z: -6, hits: 0 })
+    combat.fire('owner', 0)
+    combat.update(1)
+    assert.equal(impacts.length, 1)
+    assert.equal(impacts[0].x, 0)
+    assert.ok(Math.abs(impacts[0].z - (kind === 'ship' ? -4.1 : -5)) < 1e-10)
+  }
+})
 
 test('cannon fires from the authoritative position with its own cooldown', () => {
   const { players, projectiles, combat } = setup()
@@ -57,12 +76,13 @@ test('a projectile hits the nearest chest or player, never both', () => {
   }
 })
 
-test('projectiles expire at the configured map boundary', () => {
-  const { players, projectiles, combat } = setup(20)
+test('projectiles expire at the configured map boundary without an impact', () => {
+  const { players, projectiles, impacts, combat } = setup(20)
   players.set('a', { ...player(18, 0), angle: -Math.PI / 2 })
   combat.fire('a', 0)
   combat.update(1 / 30)
   assert.equal(projectiles.size, 0)
+  assert.deepEqual(impacts, [])
 })
 
 test('swept collisions hit the closest other ship once, including the muzzle path', () => {

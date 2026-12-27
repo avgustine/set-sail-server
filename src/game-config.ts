@@ -1,8 +1,17 @@
 import { readFileSync } from 'node:fs'
 
+export interface ShipStageConfig {
+  goldRequired: number
+  speed: number
+  cannons: number
+}
+
 export interface GameConfig {
   mapSize: number
   goldCount: number
+  ships: {
+    sailShip: { stages: ShipStageConfig[] }
+  }
   weather: Record<string, { chance: number }>
   chests: {
     count: number
@@ -35,9 +44,27 @@ function integer(value: unknown, name: string, min: number, max: number): number
 }
 
 export function parseGameConfig(value: unknown): GameConfig {
-  const config = record(value, 'game', ['mapSize', 'goldCount', 'weather', 'chests', 'bots'])
+  const config = record(value, 'game', ['mapSize', 'goldCount', 'ships', 'weather', 'chests', 'bots'])
   const chests = record(config.chests, 'chests', ['count', 'respawnSeconds', 'rewardMin', 'rewardMax'])
   const bots = record(config.bots, 'bots', ['enabled', 'count'])
+  const ships = record(config.ships, 'ships', ['sailShip'])
+  const sailShip = record(ships.sailShip, 'ships.sailShip', ['stages'])
+  if (!Array.isArray(sailShip.stages) || sailShip.stages.length !== 3) {
+    throw new RangeError('ships.sailShip.stages must contain exactly 3 stages')
+  }
+  const stages = sailShip.stages.map((value: unknown, index: number): ShipStageConfig => {
+    const name = `ships.sailShip.stages[${index}]`
+    const stage = record(value, name, ['goldRequired', 'speed', 'cannons'])
+    const goldRequired = integer(stage.goldRequired, `${name}.goldRequired`, 0, Number.MAX_SAFE_INTEGER)
+    if (typeof stage.speed !== 'number' || !Number.isFinite(stage.speed) || stage.speed < 0) {
+      throw new RangeError(`${name}.speed must be a non-negative finite number`)
+    }
+    return { goldRequired, speed: stage.speed, cannons: integer(stage.cannons, `${name}.cannons`, 1, 100) }
+  })
+  if (stages[0]?.goldRequired !== 0 ||
+      stages.some((stage, index) => index > 0 && stage.goldRequired <= stages[index - 1]!.goldRequired)) {
+    throw new RangeError('ships.sailShip.stages goldRequired must start at 0 and increase strictly')
+  }
   const weatherSettings = record(config.weather, 'weather')
   const weather: GameConfig['weather'] = Object.fromEntries(Object.entries(weatherSettings).map(([name, value]) => {
     if (!name.trim()) throw new TypeError('weather names must not be empty')
@@ -62,6 +89,7 @@ export function parseGameConfig(value: unknown): GameConfig {
   return {
     mapSize: integer(config.mapSize, 'mapSize', 20, 10000),
     goldCount: integer(config.goldCount, 'goldCount', 0, 10000),
+    ships: { sailShip: { stages } },
     weather,
     chests: {
       count: integer(chests.count, 'chests.count', 0, 10000),
@@ -76,13 +104,38 @@ export function parseGameConfig(value: unknown): GameConfig {
   }
 }
 
-export function loadGameConfig(path: URL = new URL('../game.config.json', import.meta.url)): GameConfig {
-  const contents = readFileSync(path, 'utf8')
-  let value: unknown
+function readConfig(path: URL, optional = false): unknown {
+  let contents: string
   try {
-    value = JSON.parse(contents)
+    contents = readFileSync(path, 'utf8')
+  } catch (error) {
+    if (optional && error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
+    throw error
+  }
+  try {
+    return JSON.parse(contents) as unknown
   } catch (error) {
     throw new Error(`Invalid JSON in ${path.href}`, { cause: error })
   }
-  return parseGameConfig(value)
+}
+
+function mergeConfig(base: unknown, override: unknown): unknown {
+  if (typeof base !== 'object' || base === null || Array.isArray(base) ||
+      typeof override !== 'object' || override === null || Array.isArray(override)) {
+    return override
+  }
+  const entries = new Map(Object.entries(base))
+  for (const [key, value] of Object.entries(override)) {
+    entries.set(key, entries.has(key) ? mergeConfig(entries.get(key), value) : value)
+  }
+  return Object.fromEntries(entries)
+}
+
+export function loadGameConfig(
+  path: URL = new URL('../game.config.json', import.meta.url),
+  localPath: URL | null = new URL('./game.config.local.json', path),
+): GameConfig {
+  const base = readConfig(path)
+  const local = localPath === null ? undefined : readConfig(localPath, true)
+  return parseGameConfig(local === undefined ? base : mergeConfig(base, local))
 }

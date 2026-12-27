@@ -1,8 +1,11 @@
 import { ErrorCode, Room, ServerError, type AuthContext, type Client } from '@colyseus/core'
 import type { GameConfig } from '../../game-config.ts'
-import { moveShip, readMovement, type MovementInput } from '../../game/ship/movement.ts'
+import { readMovement, type MovementInput } from '../../game/ship/movement.ts'
+import { moveShips } from '../../game/ship/collision/motion.ts'
+import { findFreePosition } from '../../game/ship/collision/position.ts'
+import { aimShip } from '../../game/ship/collision/rotation.ts'
 import { getShipStage } from '../../game/ship/stages.ts'
-import { createCombat } from '../../game/weapons/combat.ts'
+import { createCombat, type ImpactPosition } from '../../game/weapons/combat.ts'
 import { CANNON } from '../../game/weapons/weapons.ts'
 import { createWeatherSystem, weatherZoneChanges } from '../../game/weather/weather.ts'
 import { createChestSystem } from '../../game/world-rewards/chests.ts'
@@ -55,9 +58,13 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     )
     this.combat = createCombat(
       this.state.players, this.state.projectiles, () => new Projectile(),
-      (attackerId, targetId, remainingHealth) => this.onProjectileHit(attackerId, targetId, remainingHealth),
+      (attackerId, targetId, remainingHealth, impact) => this.onProjectileHit(attackerId, targetId, remainingHealth, impact),
       this.worldHalfSize,
-      this.state.chests, (id) => this.chests.hit(id, performance.now()),
+      this.state.chests, (id, impact) => {
+        this.broadcast('projectile_hit', { targetType: 'chest', targetId: id, ...impact })
+        this.chests.hit(id, performance.now())
+      },
+      gameConfig.ships.sailShip.stages,
     )
     this.chests.update(performance.now())
     this.replenishGold(performance.now())
@@ -70,7 +77,9 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         client.error(ErrorCode.INVALID_PAYLOAD, 'Invalid movement input')
         return
       }
-      if (movement.aimAngle !== undefined) moveShip(player, movement, 0, this.worldHalfSize)
+      if (movement.aimAngle !== undefined) {
+        aimShip(player, movement.aimAngle, this.state.players.values(), this.state.chests.values(), this.worldHalfSize)
+      }
       this.movementInputs.set(client.sessionId, { movement, receivedAt: performance.now() })
     })
     this.onMessage('fire', (client) => {
@@ -80,14 +89,21 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     this.setFixedTimestep(({ dt }) => {
       const now = performance.now()
       this.weather.update(now)
+      const inputs = new Map<string, { movement: MovementInput, speed: number }>()
       this.state.players.forEach((player, id) => {
         const input = this.movementInputs.get(id)
-        if (input && now - input.receivedAt < 1000) moveShip(player, input.movement, dt, this.worldHalfSize)
+        if (input && now - input.receivedAt < 1000) {
+          inputs.set(id, { movement: input.movement, speed: getShipStage(player.gold, gameConfig.ships.sailShip.stages).speed })
+        }
       })
+      moveShips(this.state.players, this.state.chests.values(), inputs, dt, this.worldHalfSize)
       this.combat.update(dt)
       this.chests.update(now)
       updateGoldDrops(this.state.coins, this.scatteringCoins, dt)
-      const collected = collectGold(this.state.coins, this.state.players, this.worldHalfSize, this.scatteringCoins)
+      const collected = collectGold(
+        this.state.coins, this.state.players, this.worldHalfSize, gameConfig.ships.sailShip.stages,
+        this.state.chests.values(), this.scatteringCoins,
+      )
       for (const id of collected) this.regularCoins.delete(id)
       this.replenishGold(now)
     }, 30)
@@ -113,12 +129,16 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     player.z = (Math.random() - 0.5) * 12
     player.angle = 0
     player.gold = 0
-    const stage = getShipStage(player.gold)
+    const stage = getShipStage(player.gold, this.gameConfig.ships.sailShip.stages)
     player.stage = stage.index
     player.scale = stage.scale
     player.maxHealth = stage.maxHealth
     player.health = stage.maxHealth
     player.weaponId = CANNON.id
+    const position = findFreePosition(player, this.state.players.values(), this.state.chests.values(), this.worldHalfSize)
+    if (!position) throw new ServerError(ErrorCode.APPLICATION_ERROR, 'No free space to spawn a ship')
+    player.x = position.x
+    player.z = position.z
     this.state.players.set(client.sessionId, player)
     logPlayerConnected({
       roomId: this.roomId,
@@ -137,7 +157,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     this.state.players.delete(sessionId)
   }
 
-  private onProjectileHit(attackerId: string, targetId: string, remainingHealth: number): void {
+  private onProjectileHit(attackerId: string, targetId: string, remainingHealth: number, impact: ImpactPosition): void {
     const attacker = this.state.players.get(attackerId)
     const target = this.state.players.get(targetId)
     if (!attacker || !target) throw new Error('Projectile hit references a missing player')
@@ -146,6 +166,13 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       attacker: { sessionId: attackerId, name: attacker.name },
       target: { sessionId: targetId, name: target.name },
       remainingHealth,
+    })
+    this.broadcast('projectile_hit', {
+      targetType: 'ship', targetId, ...impact,
+      destruction: remainingHealth === 0 ? (Math.random() < 0.5 ? 'sinking' : 'explosion') : null,
+      ship: {
+        x: target.x, z: target.z, angle: target.angle, scale: target.scale, stage: target.stage,
+      },
     })
     if (remainingHealth !== 0) return
     const client = this.clients.get(targetId)

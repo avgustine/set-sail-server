@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { matchMaker } from '@colyseus/core'
 import { Client } from '@colyseus/sdk'
+import { loadGameConfig } from '../src/game-config.ts'
 import { OceanRoom } from '../src/rooms/ocean/ocean-room.ts'
 import { createGameServer, listenGameServer } from '../src/server.ts'
 
@@ -18,7 +19,7 @@ async function waitFor(predicate: () => boolean, description: string): Promise<v
 test('two clients share authoritative movement and disconnect cleanly', async (t) => {
   const logged: string[] = []
   t.mock.method(console, 'info', (message: string) => { logged.push(message) })
-  const server = createGameServer()
+  const server = createGameServer(loadGameConfig(undefined, null))
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()
   assert.ok(address && typeof address !== 'string')
@@ -39,6 +40,7 @@ test('two clients share authoritative movement and disconnect cleanly', async (t
   rooms.push(second)
   assert.equal(first.roomId, second.roomId)
   const connected = logged.filter((line) => line.startsWith('{')).map((line) => JSON.parse(line))
+    .filter((entry) => entry.event === 'player.connected')
   assert.equal(connected.length, 2)
   assert.deepEqual(connected.map((entry) => [entry.event, entry.player.name, entry.player.sessionId, entry.address]), [
     ['player.connected', 'First', first.sessionId, '127.0.0.1'],
@@ -65,7 +67,11 @@ test('two clients share authoritative movement and disconnect cleanly', async (t
     coin.x = 110
     coin.z = 110
   }
-  firstPlayer.x = secondPlayer.x = -100
+  for (const chest of serverRoom.state.chests.values()) {
+    chest.x = chest.z = 90
+  }
+  firstPlayer.x = -101
+  secondPlayer.x = -99
   firstPlayer.z = secondPlayer.z = -100
   const coin = serverRoom.state.coins.get(coinId)
   assert.ok(coin)
@@ -82,6 +88,8 @@ test('two clients share authoritative movement and disconnect cleanly', async (t
   assert.equal(first.state.players.get(second.sessionId).gold, secondGold)
   assert.equal(second.state.players.get(first.sessionId).gold, firstGold)
   assert.deepEqual([...first.state.coins.keys()].sort(), [...second.state.coins.keys()].sort())
+  secondPlayer.x = -90
+  await waitFor(() => first.state.players.get(second.sessionId).x === -90, 'separated players')
 
   for (const remainingCoin of serverRoom.state.coins.values()) {
     remainingCoin.x = 110

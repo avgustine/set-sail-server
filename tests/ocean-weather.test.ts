@@ -20,7 +20,7 @@ async function waitFor(predicate: () => boolean, description: string): Promise<v
 test('clients and late joiners receive authoritative weather and updates', async (t) => {
   const logs: string[] = []
   t.mock.method(console, 'info', (message: string) => { logs.push(message) })
-  const config = loadGameConfig()
+  const config = loadGameConfig(undefined, null)
   const server = createGameServer({ ...config, goldCount: 0, chests: { ...config.chests, count: 0 } })
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()

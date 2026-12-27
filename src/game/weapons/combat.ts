@@ -1,6 +1,7 @@
 import { getWeapon } from './weapons.ts'
 import { getShipStage } from '../ship/stages.ts'
 import { CHEST_HALF_LENGTH, CHEST_HALF_WIDTH, type Chest } from '../world-rewards/chests.ts'
+import type { ShipStageConfig } from '../../game-config.ts'
 
 interface EntityMap<T> extends Iterable<[string, T]> {
   get(id: string): T | undefined
@@ -24,6 +25,11 @@ export interface Projectile {
   x: number
   z: number
   angle: number
+}
+
+export interface ImpactPosition {
+  x: number
+  z: number
 }
 
 interface ProjectileData {
@@ -63,10 +69,11 @@ export function createCombat(
   players: EntityMap<CombatPlayer>,
   projectiles: EntityMap<Projectile>,
   createProjectile: () => Projectile,
-  onHit: (attackerId: string, targetId: string, remainingHealth: number) => void,
+  onHit: (attackerId: string, targetId: string, remainingHealth: number, impact: ImpactPosition) => void,
   worldHalfSize: number,
   chests: EntityMap<Chest>,
-  onChestHit: (chestId: string) => void,
+  onChestHit: (chestId: string, impact: ImpactPosition) => void,
+  stages: readonly ShipStageConfig[],
 ) {
   const lastShots = new Map<string, number>()
   const projectileData = new Map<string, ProjectileData>()
@@ -79,8 +86,8 @@ export function createCombat(
     const lastShot = lastShots.get(ownerId)
     if (lastShot !== undefined && now - lastShot < weapon.cooldownMs) return 'cooldown'
 
-    const stage = getShipStage(player.gold)
-    for (let i = stage.projectileCount - 1; i >= 0; i--) {
+    const stage = getShipStage(player.gold, stages)
+    for (let i = stage.cannons - 1; i >= 0; i--) {
       const offset = weapon.muzzleOffset * player.scale - i * 0.8
       const projectile = createProjectile()
       projectile.ownerId = ownerId
@@ -132,16 +139,20 @@ export function createCombat(
       }
 
       if (closestId !== undefined) {
+        const impact = {
+          x: data.startX + (endX - data.startX) * closestTime,
+          z: data.startZ + (endZ - data.startZ) * closestTime,
+        }
         projectiles.delete(id)
         projectileData.delete(id)
         if (closestType === 'chest') {
-          onChestHit(closestId)
+          onChestHit(closestId, impact)
           continue
         }
         const target = players.get(closestId)
         if (!target) throw new Error(`Missing projectile target: ${closestId}`)
         target.health = Math.max(0, target.health - weapon.damage)
-        onHit(projectile.ownerId, closestId, target.health)
+        onHit(projectile.ownerId, closestId, target.health, impact)
         continue
       }
 

@@ -1,6 +1,15 @@
 {
   "mapSize": 240,
   "goldCount": 50,
+  "ships": {
+    "sailShip": {
+      "stages": [
+        { "goldRequired": 0, "speed": 11, "cannons": 1 },
+        { "goldRequired": 25, "speed": 10, "cannons": 2 },
+        { "goldRequired": 50, "speed": 9, "cannons": 3 }
+      ]
+    }
+  },
   "weather": {
     "sunny": { "chance": 0.85 },
     "overcast": { "chance": 0.1 },

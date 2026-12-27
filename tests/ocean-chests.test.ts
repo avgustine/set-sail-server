@@ -17,7 +17,7 @@ async function waitFor(predicate: () => boolean, description: string): Promise<v
 }
 
 test('clients share chest hits, drops and delayed respawn', { timeout: 20000 }, async (t) => {
-  const config = loadGameConfig()
+  const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config, goldCount: 2, chests: { count: 1, respawnSeconds: 2, rewardMin: 3, rewardMax: 3 },
   })
@@ -34,6 +34,10 @@ test('clients share chest hits, drops and delayed respawn', { timeout: 20000 }, 
   rooms.push(attacker)
   const observer = await client.joinOrCreate('ocean', { name: 'Observer' })
   rooms.push(observer)
+  const attackerHits: { targetType: string; targetId: string; x: number; z: number }[] = []
+  const observerHits: typeof attackerHits = []
+  attacker.onMessage('projectile_hit', (event: typeof attackerHits[number]) => attackerHits.push(event))
+  observer.onMessage('projectile_hit', (event: typeof attackerHits[number]) => observerHits.push(event))
   const serverRoom = matchMaker.getLocalRoomById(attacker.roomId)
   assert.ok(serverRoom instanceof OceanRoom)
   const ship = serverRoom.state.players.get(attacker.sessionId)
@@ -67,6 +71,10 @@ test('clients share chest hits, drops and delayed respawn', { timeout: 20000 }, 
   attacker.send('fire')
   await waitFor(() => !attacker.state.chests.has(chestId) && !observer.state.chests.has(chestId) &&
     attacker.state.coins.size === 5 && observer.state.coins.size === 5, 'chest destruction and gold drop')
+  await waitFor(() => attackerHits.length === 5 && observerHits.length === 5, 'shared chest impact events')
+  assert.deepEqual(attackerHits, observerHits)
+  assert.ok(attackerHits.every((hit) => hit.targetType === 'chest' && hit.targetId === chestId &&
+    Number.isFinite(hit.x) && Number.isFinite(hit.z)))
   ship.x = chest.x
   ship.z = chest.z
   await delay(150)

@@ -31,10 +31,10 @@ export function readMovement(value: unknown): MovementInput | undefined {
   return aimAngle === undefined ? { forward, turn } : { forward, turn, aimAngle }
 }
 
-export function moveShip(ship: ShipPosition, input: MovementInput, delta: number, worldHalfSize: number): void {
+export function moveShip(ship: ShipPosition, input: MovementInput, delta: number, worldHalfSize: number, speed: number): void {
   const angle = input.aimAngle ?? ship.angle + input.turn * 2.4 * delta
   ship.angle = Math.atan2(Math.sin(angle), Math.cos(angle))
-  const distance = input.forward * 11 * delta
+  const distance = input.forward * speed * delta
   ship.x -= Math.sin(ship.angle) * distance
   ship.z -= Math.cos(ship.angle) * distance
   clampShipPosition(ship, worldHalfSize)

@@ -19,7 +19,7 @@ async function waitFor(predicate: () => boolean, description: string): Promise<v
 test('clients share projectiles and health, and a destroyed ship leaves the room', { timeout: 20000 }, async (t) => {
   const logged: string[] = []
   t.mock.method(console, 'info', (message: string) => { logged.push(message) })
-  const config = loadGameConfig()
+  const config = loadGameConfig(undefined, null)
   const server = createGameServer({ ...config, chests: { ...config.chests, count: 0 } })
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()
@@ -35,6 +35,15 @@ test('clients share projectiles and health, and a destroyed ship leaves the room
   rooms.push(attacker)
   const target = await client.joinOrCreate('ocean', { name: 'Target' })
   rooms.push(target)
+  type Hit = {
+    targetType: string; targetId: string; x: number; z: number
+    destruction: 'sinking' | 'explosion' | null
+    ship: { x: number; z: number; angle: number; scale: number; stage: number }
+  }
+  const attackerHits: Hit[] = []
+  const targetHits: Hit[] = []
+  attacker.onMessage('projectile_hit', (event: Hit) => attackerHits.push(event))
+  target.onMessage('projectile_hit', (event: Hit) => targetHits.push(event))
   const serverRoom = matchMaker.getLocalRoomById(attacker.roomId)
   assert.ok(serverRoom instanceof OceanRoom)
   const attackerShip = serverRoom.state.players.get(attacker.sessionId)
@@ -87,6 +96,12 @@ test('clients share projectiles and health, and a destroyed ship leaves the room
   attacker.send('fire')
   assert.equal(await gameOver, 'ship_destroyed')
   assert.equal(await left, SHIP_DESTROYED_CODE)
+  await waitFor(() => attackerHits.length === 4 && targetHits.length === 4, 'shared impact events')
+  assert.deepEqual(attackerHits, targetHits)
+  assert.ok(attackerHits.every((hit) => hit.targetType === 'ship' && hit.targetId === target.sessionId &&
+    Number.isFinite(hit.x) && Number.isFinite(hit.z) && hit.ship.stage === 0))
+  assert.ok(attackerHits.slice(0, 3).every((hit) => hit.destruction === null))
+  assert.ok(['sinking', 'explosion'].includes(attackerHits[3].destruction!))
   rooms.splice(rooms.indexOf(target), 1)
   await waitFor(() => !attacker.state.players.has(target.sessionId), 'destroyed player removal')
   assert.equal(serverRoom.state.players.has(target.sessionId), false)

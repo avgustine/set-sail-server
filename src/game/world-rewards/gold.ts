@@ -1,5 +1,6 @@
-import { clampShipPosition } from '../ship/movement.ts'
+import { findFreePosition } from '../ship/collision/position.ts'
 import { getShipStage } from '../ship/stages.ts'
+import type { ShipStageConfig } from '../../game-config.ts'
 
 interface Position {
   x: number
@@ -7,6 +8,7 @@ interface Position {
 }
 
 interface Collector extends Position {
+  angle: number
   gold: number
   health: number
   maxHealth: number
@@ -26,10 +28,12 @@ const SPAWN_DISTANCE = 7
 const SCATTER_DURATION = 0.6
 
 export function collectGold(
-  coins: Map<string, Position>, players: Map<string, Collector>, worldHalfSize: number,
+  coins: Map<string, Position>, players: Map<string, Collector>, worldHalfSize: number, stages: readonly ShipStageConfig[],
+  chests: Iterable<Position>,
   scattering?: Pick<ReadonlyMap<string, ScatteringCoin>, 'has'>,
 ): string[] {
   const collected: string[] = []
+  const obstacles = [...chests]
   for (const [coinId, coin] of coins) {
     if (scattering?.has(coinId)) continue
     let winner: Collector | undefined
@@ -45,16 +49,24 @@ export function collectGold(
       }
     }
     if (winner) {
+      const stage = getShipStage(winner.gold + 1, stages)
+      const position = stage.index === winner.stage ? undefined : findFreePosition(
+        { x: winner.x, z: winner.z, angle: winner.angle, scale: stage.scale },
+        [...players].filter(([id]) => id !== winnerId).map(([, player]) => player),
+        obstacles, worldHalfSize,
+      )
+      if (stage.index !== winner.stage && !position) continue
       coins.delete(coinId)
       collected.push(coinId)
       winner.gold++
-      const stage = getShipStage(winner.gold)
       if (stage.index !== winner.stage) {
+        if (!position) throw new Error('Missing position for ship growth')
+        winner.x = position.x
+        winner.z = position.z
         winner.stage = stage.index
         winner.scale = stage.scale
         winner.maxHealth = stage.maxHealth
         winner.health = stage.maxHealth
-        clampShipPosition(winner, worldHalfSize)
       }
     }
   }

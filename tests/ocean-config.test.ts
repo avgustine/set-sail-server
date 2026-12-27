@@ -23,11 +23,14 @@ async function waitFor(predicate: () => boolean, description: string): Promise<v
 test('server configuration sets shared map limits and gold count, not client options', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'set-sail-config-'))
   const file = join(directory, 'game.config.json')
+  const localFile = join(directory, 'game.config.local.json')
   t.after(async () => {
+    await unlink(localFile)
     await unlink(file)
     await rmdir(directory)
   })
-  await writeFile(file, JSON.stringify({ ...loadGameConfig(), mapSize: 40, goldCount: 3 }))
+  await writeFile(file, JSON.stringify(loadGameConfig(undefined, null)))
+  await writeFile(localFile, JSON.stringify({ mapSize: 40, goldCount: 3 }))
   const config = loadGameConfig(pathToFileURL(file))
   const server = createGameServer(config)
   await listenGameServer(server, 0, '127.0.0.1')
@@ -62,4 +65,67 @@ test('server configuration sets shared map limits and gold count, not client opt
   await waitFor(() => Math.abs(second.state.players.get(first.sessionId)?.x - 18) < 0.001, 'configured ship boundary')
   first.send('move', { forward: 0, turn: 0 })
   assert.equal(serverRoom.state.worldSize, 40)
+})
+
+test('local ship stages control growth, movement and volleys on the server', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'set-sail-ship-config-'))
+  const file = join(directory, 'game.config.json')
+  const localFile = join(directory, 'game.config.local.json')
+  t.after(async () => {
+    await unlink(localFile)
+    await unlink(file)
+    await rmdir(directory)
+  })
+  await writeFile(file, JSON.stringify(loadGameConfig(undefined, null)))
+  await writeFile(localFile, JSON.stringify({
+    goldCount: 1,
+    chests: { count: 0 },
+    ships: { sailShip: { stages: [
+      { goldRequired: 0, speed: 0, cannons: 1 },
+      { goldRequired: 1, speed: 30, cannons: 4 },
+      { goldRequired: 2, speed: 0, cannons: 2 },
+    ] } },
+  }))
+  const server = createGameServer(loadGameConfig(pathToFileURL(file)))
+  await listenGameServer(server, 0, '127.0.0.1')
+  const address = server.transport.server?.address()
+  assert.ok(address && typeof address !== 'string')
+  const client = new Client(`http://127.0.0.1:${address.port}`)
+  const room = await client.joinOrCreate('ocean', { name: 'Sailor' })
+  t.after(async () => {
+    await room.leave()
+    await server.gracefullyShutdown(false)
+  })
+
+  const serverRoom = matchMaker.getLocalRoomById(room.roomId)
+  assert.ok(serverRoom instanceof OceanRoom)
+  const ship = serverRoom.state.players.get(room.sessionId)
+  assert.ok(ship)
+  ship.x = ship.z = 0
+  const firstCoin = serverRoom.state.coins.values().next().value
+  assert.ok(firstCoin)
+  firstCoin.x = firstCoin.z = 50
+  room.send('move', { forward: 1, turn: 0, aimAngle: 0 })
+  await delay(200)
+  assert.equal(ship.z, 0)
+
+  firstCoin.x = firstCoin.z = 0
+  await waitFor(() => ship.stage === 1, 'configured first threshold')
+  assert.equal(ship.gold, 1)
+  assert.equal(ship.maxHealth, 200)
+  room.send('move', { forward: 1, turn: 0, aimAngle: 0 })
+  room.send('fire')
+  await waitFor(() => serverRoom.state.projectiles.size === 4, 'configured four-cannon volley')
+  await delay(200)
+  assert.ok(ship.z < -3, `expected configured movement speed, got z=${ship.z}`)
+
+  const secondCoin = serverRoom.state.coins.values().next().value
+  assert.ok(secondCoin)
+  secondCoin.x = ship.x
+  secondCoin.z = ship.z
+  await waitFor(() => ship.stage === 2, 'configured second threshold')
+  assert.equal(ship.gold, 2)
+  const stoppedAt = ship.z
+  await delay(200)
+  assert.equal(ship.z, stoppedAt)
 })

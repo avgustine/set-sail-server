@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createChestSystem } from '../src/game/world-rewards/chests.ts'
 import { collectGold, createGoldDrops, updateGoldDrops } from '../src/game/world-rewards/gold.ts'
+import { loadGameConfig } from '../src/game-config.ts'
+
+const stages = loadGameConfig(undefined, null).ships.sailShip.stages
 
 test('configured chest count, including zero, controls initial spawns', () => {
   const empty = new Map<string, { x: number, z: number, hits: number }>()
@@ -80,10 +83,10 @@ test('dropped coins scatter within map bounds and cannot be collected during sca
   assert.equal(drops.length, 10)
   const coins = new Map(drops.map((drop, i) => [String(i), { x: drop.startX, z: drop.startZ }]))
   const scattering = new Map(drops.map((drop, i) => [String(i), drop]))
-  const player = { x: 19, z: 0, gold: 0, health: 100, maxHealth: 100, stage: 0, scale: 1 }
+  const player = { x: 19, z: 0, angle: 0, gold: 0, health: 100, maxHealth: 100, stage: 0, scale: 1 }
   const players = new Map([['player', player]])
   updateGoldDrops(coins, scattering, 0.3)
-  assert.deepEqual(collectGold(coins, players, 20, scattering), [])
+  assert.deepEqual(collectGold(coins, players, 20, stages, [], scattering), [])
   assert.equal(player.gold, 0)
   updateGoldDrops(coins, scattering, 0.3)
   assert.equal(scattering.size, 0)
@@ -92,7 +95,7 @@ test('dropped coins scatter within map bounds and cannot be collected during sca
   }
   player.x = drops[0].endX
   player.z = drops[0].endZ
-  assert.ok(collectGold(coins, players, 20, scattering).length > 0)
+  assert.ok(collectGold(coins, players, 20, stages, [], scattering).length > 0)
 })
 
 test('chest reward selects an inclusive number of coins', () => {

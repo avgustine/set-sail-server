@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { getServerConfig } from '../src/config.ts'
 import { loadGameConfig, parseGameConfig } from '../src/game-config.ts'
 
@@ -17,13 +21,13 @@ test('server rejects invalid ports and empty hosts', () => {
 })
 
 test('game config accepts zero counts and validates all settings', () => {
-  const config = loadGameConfig()
+  const config = loadGameConfig(undefined, null)
   assert.deepEqual(parseGameConfig({
     ...config, goldCount: 0, mapSize: 40,
     chests: { count: 3, respawnSeconds: 0.5, rewardMin: 0, rewardMax: 5 },
     bots: { enabled: true, count: 4 },
   }), {
-    mapSize: 40, goldCount: 0, weather: config.weather,
+    mapSize: 40, goldCount: 0, ships: config.ships, weather: config.weather,
     chests: { count: 3, respawnSeconds: 0.5, rewardMin: 0, rewardMax: 5 },
     bots: { enabled: true, count: 4 },
   })
@@ -44,8 +48,29 @@ test('game config accepts zero counts and validates all settings', () => {
   ]) assert.throws(() => parseGameConfig(value))
 })
 
+test('ship stages require three ordered thresholds and valid speed and cannons', () => {
+  const config = loadGameConfig(undefined, null)
+  const stages = config.ships.sailShip.stages
+  const withStages = (value: unknown) => ({ ...config, ships: { sailShip: { stages: value } } })
+  assert.deepEqual(parseGameConfig(withStages(stages)).ships.sailShip.stages, stages)
+  for (const invalid of [
+    [], stages.slice(0, 2), [...stages, stages[2]],
+    stages.map((stage, i) => i === 0 ? { ...stage, goldRequired: 1 } : stage),
+    stages.map((stage, i) => i === 1 ? { ...stage, goldRequired: 0 } : stage),
+    stages.map((stage, i) => i === 2 ? { ...stage, goldRequired: 24 } : stage),
+    stages.map((stage, i) => i === 0 ? { ...stage, speed: -1 } : stage),
+    stages.map((stage, i) => i === 0 ? { ...stage, speed: Infinity } : stage),
+    stages.map((stage, i) => i === 0 ? { ...stage, cannons: 0 } : stage),
+    stages.map((stage, i) => i === 0 ? { ...stage, cannons: 1.5 } : stage),
+    stages.map((stage, i) => i === 0 ? { ...stage, cannons: 101 } : stage),
+    stages.map((stage, i) => i === 0 ? { ...stage, extra: true } : stage),
+  ]) assert.throws(() => parseGameConfig(withStages(invalid)), /ships\.sailShip/)
+  assert.equal(parseGameConfig(withStages(stages.map((stage, i) => i === 0 ? { ...stage, speed: 0 } : stage)))
+    .ships.sailShip.stages[0]?.speed, 0)
+})
+
 test('weather config accepts named chances and rejects invalid entries', () => {
-  const config = loadGameConfig()
+  const config = loadGameConfig(undefined, null)
   const weather = { sunny: { chance: 0.85 }, fog: { chance: 0.15 } }
   assert.deepEqual(parseGameConfig({ ...config, weather }).weather, weather)
   for (const weather of [
@@ -57,4 +82,50 @@ test('weather config accepts named chances and rejects invalid entries', () => {
   ]) {
     assert.throws(() => parseGameConfig({ ...config, weather }), /weather/)
   }
+})
+
+test('local config overrides nested settings and validates the merged result', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'set-sail-local-config-'))
+  const basePath = join(directory, 'game.config.json')
+  const localPath = join(directory, 'game.config.local.json')
+  t.after(async () => {
+    await rm(localPath, { force: true })
+    await rm(basePath, { force: true })
+    await rmdir(directory)
+  })
+  const base = loadGameConfig(undefined, null)
+  await writeFile(basePath, JSON.stringify(base))
+  const baseUrl = pathToFileURL(basePath)
+  assert.deepEqual(loadGameConfig(baseUrl), base)
+
+  const stages = base.ships.sailShip.stages.map((stage) => ({ ...stage, speed: stage.speed / 2 }))
+  await writeFile(localPath, JSON.stringify({
+    goldCount: 0, chests: { count: 2 }, weather: { rain: { chance: 0 }, fog: { chance: 0.3 } },
+    ships: { sailShip: { stages } },
+  }))
+  const config = loadGameConfig(baseUrl)
+  assert.equal(config.goldCount, 0)
+  assert.deepEqual(config.chests, { ...base.chests, count: 2 })
+  assert.deepEqual(config.weather, { ...base.weather, rain: { chance: 0 }, fog: { chance: 0.3 } })
+  assert.deepEqual(config.bots, base.bots)
+  assert.deepEqual(config.ships.sailShip.stages, stages)
+  assert.deepEqual(loadGameConfig(baseUrl, null), base)
+
+  for (const local of [
+    { chests: { rewardMin: base.chests.rewardMax + 1 } },
+    { chests: { count: -1 } },
+    { chests: null },
+    { ships: { sailShip: { stages: [{ speed: 2 }] } } },
+    { extra: 1 },
+    [],
+    null,
+  ]) {
+    await writeFile(localPath, JSON.stringify(local))
+    assert.throws(() => loadGameConfig(baseUrl))
+  }
+  await writeFile(localPath, '{invalid')
+  assert.throws(() => loadGameConfig(baseUrl), /Invalid JSON.*game\.config\.local\.json/)
+  assert.throws(() => loadGameConfig(baseUrl, pathToFileURL(`${directory}/`)), /EISDIR/)
+  await rm(basePath)
+  assert.throws(() => loadGameConfig(baseUrl), /ENOENT/)
 })
