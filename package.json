@@ -6,7 +6,8 @@
     "dev": "SET_SAIL_DEBUG=1 node --watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
-    "start:background": "npm run build && pm2 startOrRestart ecosystem.config.json --update-env"
+    "start:debug": "npm run build && pm2 startOrRestart ecosystem.config.json --env debug --update-env",
+    "start:background": "npm run build && pm2 startOrRestart ecosystem.config.json --env production --update-env"
   },
   "type": "module",
   "private": true,
