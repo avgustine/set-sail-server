@@ -1,0 +1,19 @@
+{
+  "mapSize": 240,
+  "goldCount": 50,
+  "weather": {
+    "sunny": { "chance": 0.85 },
+    "overcast": { "chance": 0.1 },
+    "rain": { "chance": 0.15 }
+  },
+  "chests": {
+    "count": 10,
+    "respawnSeconds": 10,
+    "rewardMin": 10,
+    "rewardMax": 10
+  },
+  "bots": {
+    "enabled": false,
+    "count": 0
+  }
+}
