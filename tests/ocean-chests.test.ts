@@ -49,7 +49,8 @@ test('clients share chest hits, drops and delayed respawn', { timeout: 20000 }, 
   ship.z = -80
   ship.angle = 0
   ship.gold = 0
-  other.x = other.z = 80
+  other.x = -70
+  other.z = -80
   for (const coin of serverRoom.state.coins.values()) coin.x = coin.z = 100
   const chestId = serverRoom.state.chests.keys().next().value
   assert.ok(chestId !== undefined)
@@ -66,13 +67,18 @@ test('clients share chest hits, drops and delayed respawn', { timeout: 20000 }, 
     if (hits === 2) {
       const late = await client.joinOrCreate('ocean', { name: 'Late' })
       rooms.push(late)
+      const lateShip = serverRoom.state.players.get(late.sessionId)
+      assert.ok(lateShip)
+      lateShip.x = -70
+      lateShip.z = -75
       await waitFor(() => late.state?.chests?.get(chestId)?.hits === 2, 'late-join chest damage')
     }
     await delay(310)
   }
   attacker.send('fire')
   await waitFor(() => !attacker.state.chests.has(chestId) && !observer.state.chests.has(chestId) &&
-    attacker.state.coins.size === 5 && observer.state.coins.size === 5, 'chest destruction and gold drop')
+    attacker.state.coins.size === 3 && observer.state.coins.size === 3, 'chest destruction and nearby gold drops')
+  assert.equal(serverRoom.state.coins.size, 5)
   await waitFor(() => attackerHits.length === 5 && observerHits.length === 5, 'shared chest impact events')
   assert.deepEqual(attackerHits, observerHits)
   assert.ok(attackerHits.every((hit) => hit.targetType === 'chest' && hit.targetId === chestId &&
@@ -97,7 +103,14 @@ test('clients share chest hits, drops and delayed respawn', { timeout: 20000 }, 
   ship.x = ship.z = 100
   await waitFor(() => ship.gold === goldFromDrops + 2, 'regular gold collection')
   assert.equal(serverRoom.state.coins.size, coinsAfterDrops)
-  await waitFor(() => attacker.state.chests.size === 1 && observer.state.chests.size === 1, 'delayed chest respawn')
+  await waitFor(() => serverRoom.state.chests.size === 1, 'authoritative delayed chest respawn')
+  const respawnedChest = [...serverRoom.state.chests.values()][0]!
+  ship.x = respawnedChest.x + 8
+  ship.z = respawnedChest.z
+  other.x = respawnedChest.x + 12
+  other.z = respawnedChest.z
+  await waitFor(() => attacker.state.chests.size === 1 && observer.state.chests.size === 1,
+    'nearby delayed chest respawn')
   assert.equal(attacker.state.chests.has(chestId), false)
   assert.equal([...attacker.state.chests.values()][0].hits, 0)
 })

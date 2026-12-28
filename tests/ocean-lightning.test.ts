@@ -45,8 +45,8 @@ test('lightning and fatal burning are shared with clients without a projectile a
   ship.z = 20
   ship.scale = 30
   ship.health = 5
-  other.x = -100
-  other.z = -100
+  other.x = -50
+  other.z = -50
   const targetStrikes: { x: number, z: number, targetId: string | null }[] = []
   const observerStrikes: { x: number, z: number, targetId: string | null }[] = []
   target.onMessage('lightning_strike', (event) => targetStrikes.push(event))

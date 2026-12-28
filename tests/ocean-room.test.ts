@@ -21,7 +21,13 @@ test('two clients share authoritative movement and disconnect cleanly', async (t
   t.mock.method(console, 'info', (message: string) => { logged.push(message) })
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
-    ...config, weather: { ...config.weather, wind: { ...config.weather.wind, chance: 0 } },
+    ...config,
+    weather: {
+      ...config.weather,
+      wind: { ...config.weather.wind, chance: 0 },
+      sunny: { chance: 1 },
+      thunderstorm: { chance: 0 },
+    },
   })
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()
@@ -51,17 +57,21 @@ test('two clients share authoritative movement and disconnect cleanly', async (t
   ])
   assert.ok(connected.every((entry) => entry.roomId === first.roomId))
 
+  const serverRoom = matchMaker.getLocalRoomById(first.roomId)
+  assert.ok(serverRoom instanceof OceanRoom)
+  const firstPlayer = serverRoom.state.players.get(first.sessionId)
+  const secondPlayer = serverRoom.state.players.get(second.sessionId)
+  assert.ok(firstPlayer && secondPlayer)
+  for (const coin of serverRoom.state.coins.values()) {
+    coin.x = 65
+    coin.z = 65
+  }
   await waitFor(() => first.state?.players?.size === 2 && second.state?.players?.size === 2, 'both players')
   assert.equal(first.state.players.get(second.sessionId).name, 'Second')
   assert.equal(second.state.players.get(first.sessionId).name, 'First')
 
   await waitFor(() => first.state.coins?.size === 50 && second.state.coins?.size === 50, 'shared coins')
   assert.deepEqual([...first.state.coins.keys()].sort(), [...second.state.coins.keys()].sort())
-  const serverRoom = matchMaker.getLocalRoomById(first.roomId)
-  assert.ok(serverRoom instanceof OceanRoom)
-  const firstPlayer = serverRoom.state.players.get(first.sessionId)
-  const secondPlayer = serverRoom.state.players.get(second.sessionId)
-  assert.ok(firstPlayer && secondPlayer)
   await waitFor(() => first.state.players.get(first.sessionId)?.burning === false &&
     second.state.players.get(first.sessionId)?.burning === false, 'initial non-burning state')
   firstPlayer.burning = true
@@ -93,12 +103,10 @@ test('two clients share authoritative movement and disconnect cleanly', async (t
   await waitFor(() =>
     first.state.players.get(first.sessionId).gold === firstGold &&
     second.state.players.get(second.sessionId).gold === secondGold &&
-    !first.state.coins.has(coinId) && !second.state.coins.has(coinId) &&
-    first.state.coins.size === 50 && second.state.coins.size === 50,
+    !first.state.coins.has(coinId) && !second.state.coins.has(coinId),
   'shared collection and replenishment')
   assert.equal(first.state.players.get(second.sessionId).gold, secondGold)
   assert.equal(second.state.players.get(first.sessionId).gold, firstGold)
-  assert.deepEqual([...first.state.coins.keys()].sort(), [...second.state.coins.keys()].sort())
   secondPlayer.x = -90
   await waitFor(() => first.state.players.get(second.sessionId).x === -90, 'separated players')
 
@@ -108,8 +116,12 @@ test('two clients share authoritative movement and disconnect cleanly', async (t
   }
   const late = await client.joinOrCreate('ocean', { name: 'Late' })
   rooms.push(late)
-  await waitFor(() => late.state?.coins?.size === 50 && late.state.players?.size === 3, 'late-join snapshot')
-  assert.deepEqual([...late.state.coins.keys()].sort(), [...first.state.coins.keys()].sort())
+  const latePlayer = serverRoom.state.players.get(late.sessionId)
+  assert.ok(latePlayer)
+  latePlayer.x = -90
+  latePlayer.z = -90
+  await waitFor(() => late.state?.players?.size === 3, 'late-join nearby snapshot')
+  assert.equal(late.state.coins?.size ?? 0, 0)
   assert.equal(late.state.players.get(first.sessionId).gold, firstGold)
   await late.leave()
   rooms.pop()

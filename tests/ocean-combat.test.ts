@@ -78,6 +78,10 @@ test('clients share projectiles and health, and a destroyed ship leaves the room
 
   const late = await client.joinOrCreate('ocean', { name: 'Late' })
   rooms.push(late)
+  const latePlayer = serverRoom.state.players.get(late.sessionId)
+  assert.ok(latePlayer)
+  latePlayer.x = attackerShip.x + 20
+  latePlayer.z = attackerShip.z
   await waitFor(() => late.state?.projectiles?.has(projectileId), 'late-join projectile snapshot')
   await waitFor(() => attacker.state.players.get(target.sessionId)?.health === 75 &&
     target.state.players.get(target.sessionId)?.health === 75 &&
@@ -127,9 +131,9 @@ test('clients share projectiles and health, and a destroyed ship leaves the room
   late.send('move', { forward: 0, turn: 0, aimAngle: Math.PI / 2 })
   await waitFor(() => Math.abs(lateShip.angle - Math.PI / 2) < 0.001, 'gradual aim before firing')
   late.send('fire')
-  await waitFor(() => [...attacker.state.projectiles.values()]
+  await waitFor(() => [...late.state.projectiles.values()]
     .some((shot) => shot.ownerId === late.sessionId), 'departing player projectile')
-  const lateProjectile = [...attacker.state.projectiles.values()].find((shot) => shot.ownerId === late.sessionId)
+  const lateProjectile = [...late.state.projectiles.values()].find((shot) => shot.ownerId === late.sessionId)
   assert.ok(Math.abs(lateProjectile.angle - Math.PI / 2) < 0.001)
   await late.leave()
   rooms.splice(rooms.indexOf(late), 1)

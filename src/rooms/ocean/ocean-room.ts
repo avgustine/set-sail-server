@@ -1,4 +1,5 @@
 import { ErrorCode, Room, ServerError, type AuthContext, type Client } from '@colyseus/core'
+import { StateView, type Schema } from '@colyseus/schema'
 import type { GameConfig } from '../../game-config.ts'
 import {
   getWindVelocity, readMovement, updateSpeed, type MotionCommand, type MovementInput,
@@ -32,6 +33,32 @@ interface ConnectionData {
 type OceanClient = Client<{ auth: ConnectionData }>
 
 export const SHIP_DESTROYED_CODE = 4004
+const INTEREST_ENTER_RADIUS = 120
+const INTEREST_LEAVE_RADIUS = 140
+const LEADERBOARD_INTERVAL_MS = 1000
+
+type InterestEntity = Schema & { x: number, z: number }
+
+function syncInterestMap<T extends InterestEntity>(
+  view: StateView,
+  entities: Iterable<[string, T]>,
+  x: number,
+  z: number,
+  alwaysVisibleId?: string,
+): void {
+  for (const [id, entity] of entities) {
+    const visible = view.has(entity)
+    const radius = visible ? INTEREST_LEAVE_RADIUS : INTEREST_ENTER_RADIUS
+    const dx = entity.x - x
+    const dz = entity.z - z
+    const inRange = dx * dx + dz * dz <= radius * radius
+    if (id === alwaysVisibleId || inRange) {
+      if (!visible) view.add(entity)
+    } else if (visible) {
+      view.remove(entity)
+    }
+  }
+}
 
 export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, client: OceanClient }> {
   state = new OceanState()
@@ -54,6 +81,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
   private worldHalfSize!: number
   private nextCoinId = 0
   private nextGoldSpawnAttempt = 0
+  private nextLeaderboardUpdate = 0
 
   onCreate({ gameConfig, debug = false }: { gameConfig: GameConfig, debug?: boolean }): void {
     this.gameConfig = gameConfig
@@ -81,7 +109,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       (attackerId, targetId, remainingHealth, impact) => this.onProjectileHit(attackerId, targetId, remainingHealth, impact),
       this.worldHalfSize,
       this.state.chests, (id, impact) => {
-        this.broadcast('projectile_hit', { targetType: 'chest', targetId: id, ...impact })
+        this.broadcastNearby('projectile_hit', { targetType: 'chest', targetId: id, ...impact }, impact.x, impact.z)
         this.chests.hit(id, performance.now())
       },
       gameConfig.ships.sailShip.stages,
@@ -167,11 +195,15 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         client.send('debug_rejected', { reason: 'no_space' })
         return
       }
+      const previousPosition = { x: player.x, z: player.z }
       player.x = position.x
       player.z = position.z
       this.movementInputs.delete(client.sessionId)
       this.movementSpeeds.set(client.sessionId, 0)
-      this.broadcast('ship_teleported', { targetId: client.sessionId, ...position }, { afterNextPatch: true })
+      this.broadcastNearbyAtPositions(
+        'ship_teleported', { targetId: client.sessionId, ...position },
+        [previousPosition, position], [client.sessionId], true,
+      )
     })
     this.setFixedTimestep(({ dt }) => {
       const now = performance.now()
@@ -216,6 +248,8 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       )
       for (const id of collected) this.regularCoins.delete(id)
       this.replenishGold(now)
+      this.updateInterestViews()
+      this.updateLeaderboards(now)
     }, 30)
   }
 
@@ -243,6 +277,8 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       for (let slot = 1; slot <= this.gameConfig.bots.count; slot++) this.pendingBots.set(slot, 0)
       this.spawnPendingBots(performance.now())
     }
+    client.view = new StateView()
+    this.updateClientInterest(client, player)
     logPlayerConnected({
       roomId: this.roomId,
       player: { sessionId: client.sessionId, name: player.name },
@@ -271,6 +307,63 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     player.x = position.x
     player.z = position.z
     return player
+  }
+
+  private updateInterestViews(): void {
+    for (const client of this.clients) {
+      const player = this.state.players.get(client.sessionId)
+      if (player) this.updateClientInterest(client, player)
+    }
+  }
+
+  private updateClientInterest(client: OceanClient, player: InstanceType<typeof Player>): void {
+    const view = client.view
+    if (!view) throw new Error(`Missing StateView for player: ${client.sessionId}`)
+    syncInterestMap(view, this.state.players, player.x, player.z, client.sessionId)
+    syncInterestMap(view, this.state.coins, player.x, player.z)
+    syncInterestMap(view, this.state.chests, player.x, player.z)
+    syncInterestMap(view, this.state.projectiles, player.x, player.z)
+  }
+
+  private updateLeaderboards(now: number): void {
+    if (now < this.nextLeaderboardUpdate) return
+    const entries = [...this.state.players].map(([id, player]) => ({
+      id, name: player.name, gold: player.gold,
+    }))
+    for (const client of this.clients) client.send('leaderboard_update', entries)
+    this.nextLeaderboardUpdate = now + LEADERBOARD_INTERVAL_MS
+  }
+
+  private broadcastNearby<T>(
+    type: string,
+    message: T,
+    x: number,
+    z: number,
+    includedIds: readonly string[] = [],
+  ): void {
+    this.broadcastNearbyAtPositions(type, message, [{ x, z }], includedIds)
+  }
+
+  private broadcastNearbyAtPositions<T>(
+    type: string,
+    message: T,
+    positions: readonly { x: number, z: number }[],
+    includedIds: readonly string[] = [],
+    afterNextPatch = false,
+  ): void {
+    const included = new Set(includedIds)
+    for (const client of this.clients) {
+      const player = this.state.players.get(client.sessionId)
+      if (!player) continue
+      const nearby = positions.some(({ x, z }) => {
+        const dx = player.x - x
+        const dz = player.z - z
+        return dx * dx + dz * dz <= INTEREST_LEAVE_RADIUS ** 2
+      })
+      if (included.has(client.sessionId) || nearby) {
+        client.send(type, message, { afterNextPatch })
+      }
+    }
   }
 
   private spawnPendingBots(now: number): void {
@@ -306,9 +399,10 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     this.nextBotSpawnAttempt = 0
   }
 
-  onLeave(client: Client): void {
+  onLeave(client: OceanClient): void {
     this.removePlayer(client.sessionId)
     this.removeHuman(client.sessionId)
+    client.view?.dispose()
   }
 
   private removePlayer(sessionId: string): void {
@@ -329,13 +423,13 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       target: { sessionId: targetId, name: target.name },
       remainingHealth,
     })
-    this.broadcast('projectile_hit', {
+    this.broadcastNearby('projectile_hit', {
       targetType: 'ship', targetId, ...impact,
       destruction: remainingHealth === 0 ? (Math.random() < 0.5 ? 'sinking' : 'explosion') : null,
       ship: {
         x: target.x, z: target.z, angle: target.angle, scale: target.scale, stage: target.stage,
       },
-    })
+    }, impact.x, impact.z, [attackerId, targetId])
     if (remainingHealth !== 0) return
     this.destroyPlayer(targetId)
   }
@@ -344,17 +438,19 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     const target = this.state.players.get(targetId)
     if (!target) throw new Error('Fire damage references a missing player')
     if (remainingHealth !== 0) return
-    this.broadcast('ship_destroyed', {
+    this.broadcastNearby('ship_destroyed', {
       targetId,
       destruction: Math.random() < 0.5 ? 'sinking' : 'explosion',
       ship: { x: target.x, z: target.z, angle: target.angle, scale: target.scale, stage: target.stage },
-    })
+    }, target.x, target.z, [targetId])
     this.destroyPlayer(targetId)
   }
 
   private onLightningStrike(strike: { x: number, z: number, targetId: string | null }, now: number): void {
     if (strike.targetId !== null) this.fire.ignite(strike.targetId, now)
-    this.broadcast('lightning_strike', strike)
+    this.broadcastNearby(
+      'lightning_strike', strike, strike.x, strike.z, strike.targetId === null ? [] : [strike.targetId],
+    )
   }
 
   private destroyPlayer(targetId: string): void {

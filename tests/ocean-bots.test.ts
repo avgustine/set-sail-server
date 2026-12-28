@@ -59,15 +59,21 @@ test('bots share the room, respawn after the configured delay and disappear with
   rooms.push(first)
   const serverRoom = matchMaker.getLocalRoomById(first.roomId)
   assert.ok(serverRoom instanceof OceanRoom)
-  await waitFor(() => first.state?.players?.size === 3, 'two shared bots')
+  await waitFor(() => serverRoom.state.players.size === 3, 'two bots spawned')
   const botIds = [...serverRoom.state.players.keys()].filter((id) => id !== first.sessionId)
   assert.equal(botIds.length, 2)
   const botId = botIds[0]!
   const bot = serverRoom.state.players.get(botId)!
   const otherBot = serverRoom.state.players.get(botIds[1]!)!
+  const human = serverRoom.state.players.get(first.sessionId)!
+  human.x = human.z = 0
+  bot.x = 0
+  bot.z = -10
+  otherBot.x = 60
+  otherBot.z = 60
+  await waitFor(() => first.state?.players?.size === 3, 'nearby bots')
   assert.equal(bot.name, 'Ares 🤖')
   assert.equal(first.state.players.get(botId).name, 'Ares 🤖')
-  const human = serverRoom.state.players.get(first.sessionId)!
   bot.gold = 0
   let destroyedAt = 0
   let respawnedAt = 0
@@ -113,11 +119,13 @@ test('bots share the room, respawn after the configured delay and disappear with
   assert.equal(serverRoom.state.players.get(respawnId)?.name, bot.name)
   const second = await client.joinOrCreate('ocean', { name: 'Second' })
   rooms.push(second)
-  await waitFor(() => second.state?.players?.size === 4 && second.state.players.has(respawnId), 'late bot snapshot')
-  assert.equal(second.state.players.get(respawnId).name, 'Ares 🤖')
   const secondHuman = serverRoom.state.players.get(second.sessionId)!
-  secondHuman.x = secondHuman.z = -80
   const respawned = serverRoom.state.players.get(respawnId)!
+  respawned.x = secondHuman.x
+  respawned.z = secondHuman.z - 10
+  await waitFor(() => second.state?.players?.has(respawnId), 'nearby late bot snapshot')
+  assert.equal(second.state.players.get(respawnId).name, 'Ares 🤖')
+  secondHuman.x = secondHuman.z = -80
   respawned.x = 0
   respawned.z = -10
   respawned.angle = 0

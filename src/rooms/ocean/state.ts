@@ -58,8 +58,8 @@ export const Weather = schema({
 export const OceanState = schema({
   worldSize: t.number(),
   weather: t.ref(Weather),
-  players: t.map(Player),
-  coins: t.map(GoldCoin),
-  chests: t.map(Chest),
-  projectiles: t.map(Projectile),
+  players: t.map(Player).view(),
+  coins: t.map(GoldCoin).view(),
+  chests: t.map(Chest).view(),
+  projectiles: t.map(Projectile).view(),
 })
