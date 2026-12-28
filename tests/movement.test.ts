@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { clampShipPosition, readMovement, targetHeading, updateSpeed } from '../src/game/ship/movement.ts'
+import {
+  clampShipPosition, getWindVelocity, readMovement, targetHeading, updateSpeed,
+} from '../src/game/ship/movement.ts'
 import { loadGameConfig } from '../src/game-config.ts'
 
 test('movement validates input and rejects invalid angles and speeds', () => {
@@ -38,6 +40,13 @@ test('ship speed accelerates, coasts to a stop and brakes before reversing', () 
   speed = updateSpeed(speed, -1, 10, 5, 4, 1)
   assert.equal(speed, -5)
   assert.equal(updateSpeed(-5, 0, 0, 5, 4, 2), 0)
+})
+
+test('wind velocity follows compass direction and ship response', () => {
+  assert.deepEqual(getWindVelocity('n', 10, 1), { x: 0, z: -2 })
+  assert.deepEqual(getWindVelocity('e', 10, 0.5), { x: 1, z: 0 })
+  assert.deepEqual(getWindVelocity('calm', 0, 1), { x: 0, z: 0 })
+  assert.throws(() => getWindVelocity('invalid', 1, 1), /Unknown wind direction/)
 })
 
 test('larger stages accelerate and turn more slowly', () => {

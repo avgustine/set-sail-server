@@ -1,6 +1,8 @@
 import { ErrorCode, Room, ServerError, type AuthContext, type Client } from '@colyseus/core'
 import type { GameConfig } from '../../game-config.ts'
-import { readMovement, updateSpeed, type MotionCommand, type MovementInput } from '../../game/ship/movement.ts'
+import {
+  getWindVelocity, readMovement, updateSpeed, type MotionCommand, type MovementInput,
+} from '../../game/ship/movement.ts'
 import { moveShips } from '../../game/ship/collision/motion.ts'
 import { findFreePosition } from '../../game/ship/collision/position.ts'
 import { getShipStage } from '../../game/ship/stages.ts'
@@ -11,7 +13,10 @@ import { createWeatherSystem, weatherZoneChanges } from '../../game/weather/weat
 import { createFireSystem } from '../../game/weather/fire.ts'
 import { createLightningSystem } from '../../game/weather/lightning.ts'
 import { createChestSystem } from '../../game/world-rewards/chests.ts'
-import { collectGold, createGoldDrops, findGoldSpawn, grantGold, updateGoldDrops, type ScatteringCoin } from '../../game/world-rewards/gold.ts'
+import {
+  collectGold, createGoldDrops, findGoldSpawn, getDeathGoldDropCount, grantGold, updateGoldDrops,
+  type ScatteringCoin,
+} from '../../game/world-rewards/gold.ts'
 import { logPlayerConnected, logPlayerHit, logWeatherChanged } from '../../logging/game-events.ts'
 import { Chest, GoldCoin, OceanState, Player, Projectile } from './state.ts'
 
@@ -61,7 +66,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         previousSeed: initial ? null : weather.previousSeed, zoneSize: weather.zoneSize,
         zones: weatherZoneChanges(weather, this.worldHalfSize, initial),
       })
-    }, { hurricane: gameConfig.events.hurricane, worldHalfSize: this.worldHalfSize })
+    }, { hurricane: gameConfig.events.hurricane, worldHalfSize: this.worldHalfSize }, gameConfig.weather.wind)
     this.fire = createFireSystem(this.state.players, (id, health) => this.onFireDamage(id, health))
     this.lightning = createLightningSystem(
       this.state.players, this.state.weather, this.worldHalfSize, (strike, now) => this.onLightningStrike(strike, now),
@@ -132,6 +137,15 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       if (!player) return
       this.weather.spawnHurricane(player.x, player.z, performance.now())
     })
+    this.onMessage<unknown>('debug_wind', (client, value) => {
+      if (!getDebugPlayer(client)) return
+      if (typeof value !== 'object' || value === null || !('mode' in value) ||
+        (value.mode !== 'calm' && value.mode !== 'max')) {
+        client.send('debug_rejected', { reason: 'invalid_wind' })
+        return
+      }
+      this.weather.setDebugWind(value.mode)
+    })
     this.onMessage<unknown>('debug_teleport', (client, value) => {
       const player = getDebugPlayer(client)
       if (!player) return
@@ -164,6 +178,9 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       this.weather.update(now)
       this.spawnPendingBots(now)
       const inputs = new Map<string, MotionCommand>()
+      const windVelocity = getWindVelocity(
+        this.state.weather.windDirection, this.state.weather.windSpeedMS, this.gameConfig.ships.sailShip.windResponse,
+      )
       const botCoins = this.bots.size > 0
         ? [...this.state.coins].filter(([id]) => !this.scatteringCoins.has(id)).map(([, coin]) => coin)
         : []
@@ -178,6 +195,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         inputs.set(id, {
           movement, speed: updateSpeed(previousSpeed, movement.forward, stage.speed, stage.acceleration, stage.deceleration, dt),
           turnSpeed: stage.turnSpeed,
+          windVelocity,
         })
       })
       moveShips(this.state.players, this.state.chests.values(), inputs, dt, this.worldHalfSize)
@@ -340,6 +358,9 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
   }
 
   private destroyPlayer(targetId: string): void {
+    const target = this.state.players.get(targetId)
+    if (!target) throw new Error(`Destroyed player is missing: ${targetId}`)
+    this.dropPlayerGold(target)
     const botSlot = this.bots.get(targetId)
     if (botSlot !== undefined) {
       this.removePlayer(targetId)
@@ -380,10 +401,22 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
 
   private dropGold(x: number, z: number): void {
     const { rewardMin, rewardMax } = this.gameConfig.chests
-    for (const drop of createGoldDrops(x, z, this.worldHalfSize, rewardMin, rewardMax)) {
+    this.addScatteringCoins(createGoldDrops(x, z, this.worldHalfSize, rewardMin, rewardMax))
+  }
+
+  private dropPlayerGold(player: InstanceType<typeof Player>): void {
+    const count = getDeathGoldDropCount(player.gold)
+    player.gold = Math.max(0, player.gold - count)
+    this.addScatteringCoins(createGoldDrops(
+      player.x, player.z, this.worldHalfSize, count, count,
+    ))
+  }
+
+  private addScatteringCoins(drops: readonly ScatteringCoin[]): void {
+    for (const drop of drops) {
       const coin = new GoldCoin()
-      coin.x = x
-      coin.z = z
+      coin.x = drop.startX
+      coin.z = drop.startZ
       const id = String(this.nextCoinId++)
       this.state.coins.set(id, coin)
       this.scatteringCoins.set(id, drop)

@@ -75,7 +75,9 @@ test('hurricane event settings validate independent probability and category bou
 test('ship stages require three ordered thresholds and valid speed and cannons', () => {
   const config = loadGameConfig(undefined, null)
   const stages = config.ships.sailShip.stages
-  const withStages = (value: unknown) => ({ ...config, ships: { sailShip: { stages: value } } })
+  const withStages = (value: unknown) => ({
+    ...config, ships: { sailShip: { ...config.ships.sailShip, stages: value } },
+  })
   assert.deepEqual(parseGameConfig(withStages(stages)).ships.sailShip.stages, stages)
   for (const invalid of [
     [], stages.slice(0, 2), [...stages, stages[2]],
@@ -98,8 +100,15 @@ test('ship stages require three ordered thresholds and valid speed and cannons',
 
 test('weather config accepts named chances and rejects invalid entries', () => {
   const config = loadGameConfig(undefined, null)
-  const weather = { sunny: { chance: 0.85 }, fog: { chance: 0.15 } }
+  const weather = { wind: config.weather.wind, sunny: { chance: 0.85 }, fog: { chance: 0.15 } }
   assert.deepEqual(parseGameConfig({ ...config, weather }).weather, weather)
+  assert.deepEqual(parseGameConfig({
+    ...config, weather: { ...weather, wind: { ...weather.wind, strategy: ['sw', 'ne'] } },
+  }).weather.wind.strategy, ['sw', 'ne'])
+  const withDefaultWind = (weather: unknown) =>
+    typeof weather === 'object' && weather !== null && !Array.isArray(weather)
+      ? Object.assign({ wind: config.weather.wind }, weather)
+      : weather
   for (const weather of [
     'sunny', [], {}, { sunny: { chance: 0 }, rain: { chance: 0 } },
     { ' ': { chance: 0.5 } }, { rain: null },
@@ -107,7 +116,24 @@ test('weather config accepts named chances and rejects invalid entries', () => {
     { rain: { chance: NaN } }, { rain: { chance: '0.5' } },
     { rain: { chance: 0.5, extra: true } },
   ]) {
-    assert.throws(() => parseGameConfig({ ...config, weather }), /weather/)
+    assert.throws(() => parseGameConfig({ ...config, weather: withDefaultWind(weather) }), /weather/)
+  }
+  for (const wind of [
+    null, {},
+    { ...config.weather.wind, chance: -0.1 },
+    { ...config.weather.wind, chance: 1.1 },
+    { ...config.weather.wind, strengthUpToMS: 0 },
+    { ...config.weather.wind, strategy: 'west' },
+    { ...config.weather.wind, strategy: [] },
+    { ...config.weather.wind, strategy: ['sw', 'south'] },
+    { ...config.weather.wind, extra: true },
+  ]) {
+    assert.throws(() => parseGameConfig({
+      ...config, weather: {
+        sunny: { chance: 1 },
+        wind,
+      },
+    }), /weather\.wind/)
   }
 })
 

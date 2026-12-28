@@ -9,13 +9,23 @@ export interface ShipStageConfig {
   cannons: number
 }
 
+export type WindDirection = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw'
+
+export interface WindConfig {
+  chance: number
+  strategy: 'random' | WindDirection[]
+  strengthUpToMS: number
+}
+
+export type WeatherConfig = Record<string, { chance: number }> & { wind: WindConfig }
+
 export interface GameConfig {
   mapSize: number
   goldCount: number
   ships: {
-    sailShip: { stages: ShipStageConfig[] }
+    sailShip: { stages: ShipStageConfig[], windResponse: number }
   }
-  weather: Record<string, { chance: number }>
+  weather: WeatherConfig
   events: { hurricane: { count: number, rarity: number, categoryUpTo: number } }
   chests: {
     count: number
@@ -56,6 +66,47 @@ function positiveNumber(value: unknown, name: string): number {
   return value
 }
 
+function nonNegativeNumber(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new RangeError(`${name} must be a non-negative finite number`)
+  }
+  return value
+}
+
+const windDirections: readonly WindDirection[] = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw']
+
+function isWindDirection(value: unknown): value is WindDirection {
+  return typeof value === 'string' && windDirections.some((direction) => direction === value)
+}
+
+function parseWindConfig(value: unknown): WindConfig {
+  const setting = record(value, 'weather.wind', ['chance', 'strategy', 'strengthUpToMS'])
+  if (typeof setting.chance !== 'number' || !Number.isFinite(setting.chance) ||
+      setting.chance < 0 || setting.chance > 1) {
+    throw new RangeError('weather.wind.chance must be between 0 and 1')
+  }
+  if (typeof setting.strengthUpToMS !== 'number' || !Number.isFinite(setting.strengthUpToMS) ||
+      setting.strengthUpToMS < 1) {
+    throw new RangeError('weather.wind.strengthUpToMS must be at least 1')
+  }
+  let strategy: WindConfig['strategy']
+  if (setting.strategy === 'random') {
+    strategy = 'random'
+  } else if (Array.isArray(setting.strategy) && setting.strategy.length > 0) {
+    const directions: WindDirection[] = []
+    for (const direction of setting.strategy) {
+      if (!isWindDirection(direction)) {
+        throw new TypeError('weather.wind.strategy must contain valid compass directions')
+      }
+      directions.push(direction)
+    }
+    strategy = directions
+  } else {
+    throw new TypeError('weather.wind.strategy must be "random" or a non-empty array of compass directions')
+  }
+  return { chance: setting.chance, strategy, strengthUpToMS: setting.strengthUpToMS }
+}
+
 export function parseGameConfig(value: unknown): GameConfig {
   const config = record(value, 'game', ['mapSize', 'goldCount', 'ships', 'weather', 'events', 'chests', 'bots'])
   const events = record(config.events, 'events', ['hurricane'])
@@ -67,7 +118,8 @@ export function parseGameConfig(value: unknown): GameConfig {
   const chests = record(config.chests, 'chests', ['count', 'respawnSeconds', 'rewardMin', 'rewardMax'])
   const bots = record(config.bots, 'bots', ['enabled', 'count', 'respawnSeconds', 'botNames'])
   const ships = record(config.ships, 'ships', ['sailShip'])
-  const sailShip = record(ships.sailShip, 'ships.sailShip', ['stages'])
+  const sailShip = record(ships.sailShip, 'ships.sailShip', ['stages', 'windResponse'])
+  const windResponse = nonNegativeNumber(sailShip.windResponse, 'ships.sailShip.windResponse')
   if (!Array.isArray(sailShip.stages) || sailShip.stages.length !== 3) {
     throw new RangeError('ships.sailShip.stages must contain exactly 3 stages')
   }
@@ -91,18 +143,24 @@ export function parseGameConfig(value: unknown): GameConfig {
     throw new RangeError('ships.sailShip.stages goldRequired must start at 0 and increase strictly')
   }
   const weatherSettings = record(config.weather, 'weather')
-  const weather: GameConfig['weather'] = Object.fromEntries(Object.entries(weatherSettings).map(([name, value]) => {
-    if (!name.trim()) throw new TypeError('weather names must not be empty')
-    const setting = record(value, `weather.${name}`, ['chance'])
-    if (typeof setting.chance !== 'number' || !Number.isFinite(setting.chance) ||
-        setting.chance < 0 || setting.chance > 1) {
-      throw new RangeError(`weather.${name}.chance must be between 0 and 1`)
-    }
-    return [name, { chance: setting.chance }] as const
-  }))
-  if (!Object.values(weather).some((setting) => setting.chance > 0)) {
+  const wind = parseWindConfig(weatherSettings.wind)
+  const weatherProfiles = Object.fromEntries(
+    Object.entries(weatherSettings)
+      .filter(([name]) => name !== 'wind')
+      .map(([name, value]) => {
+        if (!name.trim()) throw new TypeError('weather names must not be empty')
+        const setting = record(value, `weather.${name}`, ['chance'])
+        if (typeof setting.chance !== 'number' || !Number.isFinite(setting.chance) ||
+            setting.chance < 0 || setting.chance > 1) {
+          throw new RangeError(`weather.${name}.chance must be between 0 and 1`)
+        }
+        return [name, { chance: setting.chance }] as const
+      }),
+  )
+  if (!Object.values(weatherProfiles).some((setting) => setting.chance > 0)) {
     throw new RangeError('weather must contain at least one positive chance')
   }
+  const weather: GameConfig['weather'] = Object.assign(weatherProfiles, { wind })
   if (typeof bots.enabled !== 'boolean') throw new TypeError('bots.enabled must be a boolean')
   if (!Array.isArray(bots.botNames) || bots.botNames.length === 0 ||
       bots.botNames.some((name: unknown) =>
@@ -123,7 +181,7 @@ export function parseGameConfig(value: unknown): GameConfig {
   return {
     mapSize: integer(config.mapSize, 'mapSize', 20, 10000),
     goldCount: integer(config.goldCount, 'goldCount', 0, 10000),
-    ships: { sailShip: { stages } },
+    ships: { sailShip: { stages, windResponse } },
     weather,
     events: { hurricane: {
       count: integer(hurricane.count, 'events.hurricane.count', 0, 10000),

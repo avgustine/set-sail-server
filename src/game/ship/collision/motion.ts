@@ -7,6 +7,8 @@ interface MovingShip {
   command: MotionCommand | undefined
   dx: number
   dz: number
+  windDx: number
+  windDz: number
 }
 
 interface Contact {
@@ -60,7 +62,14 @@ export function moveShips(
   const moving: MovingShip[] = ordered.map(([id, ship]) => {
     const input = inputs.get(id)
     const distance = input ? input.speed * delta : 0
-    return { ship, command: input, dx: -Math.sin(ship.angle) * distance, dz: -Math.cos(ship.angle) * distance }
+    const windDx = (input?.windVelocity?.x ?? 0) * delta
+    const windDz = (input?.windVelocity?.z ?? 0) * delta
+    return {
+      ship, command: input,
+      dx: -Math.sin(ship.angle) * distance + windDx,
+      dz: -Math.cos(ship.angle) * distance + windDz,
+      windDx, windDz,
+    }
   })
 
   let remaining = 1
@@ -118,7 +127,14 @@ export function moveShips(
   if (delta > 0) {
     for (const item of moving) {
       if (item.command) {
-        item.command.speed = (-Math.sin(item.ship.angle) * item.dx - Math.cos(item.ship.angle) * item.dz) / delta
+        const forwardSpeed = (
+          -Math.sin(item.ship.angle) * (item.dx - item.windDx) -
+          Math.cos(item.ship.angle) * (item.dz - item.windDz)
+        ) / delta
+        const commandedSpeed = item.command.speed
+        item.command.speed = commandedSpeed === 0 || forwardSpeed * commandedSpeed <= 0
+          ? 0
+          : Math.sign(commandedSpeed) * Math.min(Math.abs(commandedSpeed), Math.abs(forwardSpeed))
       }
     }
   }

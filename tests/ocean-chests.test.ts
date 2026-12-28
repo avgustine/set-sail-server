@@ -19,7 +19,9 @@ async function waitFor(predicate: () => boolean, description: string): Promise<v
 test('clients share chest hits, drops and delayed respawn', { timeout: 20000 }, async (t) => {
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
-    ...config, goldCount: 2, chests: { count: 1, respawnSeconds: 2, rewardMin: 3, rewardMax: 3 },
+    ...config, goldCount: 2,
+    weather: { ...config.weather, wind: { ...config.weather.wind, chance: 0 } },
+    chests: { count: 1, respawnSeconds: 2, rewardMin: 3, rewardMax: 3 },
   })
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()

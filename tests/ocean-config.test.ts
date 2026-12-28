@@ -30,7 +30,9 @@ test('server configuration sets shared map limits and gold count, not client opt
     await rmdir(directory)
   })
   await writeFile(file, JSON.stringify(loadGameConfig(undefined, null)))
-  await writeFile(localFile, JSON.stringify({ mapSize: 40, goldCount: 3 }))
+  await writeFile(localFile, JSON.stringify({
+    mapSize: 40, goldCount: 3, weather: { wind: { chance: 0 } },
+  }))
   const config = loadGameConfig(pathToFileURL(file))
   const server = createGameServer(config)
   await listenGameServer(server, 0, '127.0.0.1')
@@ -80,7 +82,8 @@ test('local ship stages control growth, movement and volleys on the server', asy
   await writeFile(localFile, JSON.stringify({
     goldCount: 1,
     chests: { count: 0 },
-    ships: { sailShip: { stages: [
+    weather: { wind: { chance: 0 } },
+    ships: { sailShip: { windResponse: 0, stages: [
       { goldRequired: 0, speed: 0, cannons: 1 },
       { goldRequired: 1, speed: 30, cannons: 4 },
       { goldRequired: 2, speed: 0, cannons: 2 },

@@ -20,7 +20,10 @@ test('clients share projectiles and health, and a destroyed ship leaves the room
   const logged: string[] = []
   t.mock.method(console, 'info', (message: string) => { logged.push(message) })
   const config = loadGameConfig(undefined, null)
-  const server = createGameServer({ ...config, chests: { ...config.chests, count: 0 } })
+  const server = createGameServer({
+    ...config, goldCount: 0, weather: { ...config.weather, wind: { ...config.weather.wind, chance: 0 } },
+    chests: { ...config.chests, count: 0 },
+  })
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()
   assert.ok(address && typeof address !== 'string')
@@ -53,6 +56,7 @@ test('clients share projectiles and health, and a destroyed ship leaves the room
   attackerShip.z = -80
   attackerShip.angle = 0
   targetShip.z = -110
+  targetShip.gold = 15
   await waitFor(() => attacker.state.players?.size === 2 && target.state.players?.size === 2, 'combat players')
   assert.equal(target.state.players.get(attacker.sessionId).health, 100)
   assert.equal(attacker.state.players.get(attacker.sessionId).weaponId, 'cannon')
@@ -105,6 +109,8 @@ test('clients share projectiles and health, and a destroyed ship leaves the room
   rooms.splice(rooms.indexOf(target), 1)
   await waitFor(() => !attacker.state.players.has(target.sessionId), 'destroyed player removal')
   assert.equal(serverRoom.state.players.has(target.sessionId), false)
+  await waitFor(() => attacker.state.coins?.size === 8 && late.state.coins?.size === 8, 'shared death gold')
+  assert.equal(serverRoom.state.coins.size, 8)
   assert.ok([...serverRoom.state.projectiles.values()].every((shot) => shot.ownerId !== target.sessionId))
   const hits = logged.filter((line) => line.startsWith('{'))
     .map((line) => JSON.parse(line))

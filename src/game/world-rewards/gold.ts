@@ -27,6 +27,11 @@ export interface ScatteringCoin {
 const SPAWN_DISTANCE = 7
 const SCATTER_DURATION = 0.6
 
+export function getDeathGoldDropCount(gold: number): number {
+  if (!Number.isSafeInteger(gold) || gold < 0) throw new RangeError('Gold must be a non-negative safe integer')
+  return Math.max(4, Math.ceil(gold / 2))
+}
+
 export function grantGold(
   player: Collector, amount: number, others: Iterable<Collector>, worldHalfSize: number,
   stages: readonly ShipStageConfig[], chests: Iterable<Position>,

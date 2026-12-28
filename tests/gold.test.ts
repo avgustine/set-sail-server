@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { collectGold, findGoldSpawn, grantGold } from '../src/game/world-rewards/gold.ts'
+import { collectGold, findGoldSpawn, getDeathGoldDropCount, grantGold } from '../src/game/world-rewards/gold.ts'
 import { getShipStage } from '../src/game/ship/stages.ts'
 import { loadGameConfig } from '../src/game-config.ts'
 
@@ -19,6 +19,14 @@ test('default stage thresholds select the requested speeds', () => {
     assert.equal(stage.index, index)
     assert.equal(stage.speed, speed)
   }
+})
+
+test('death gold drops guarantee four coins, then drop half the carried amount rounded up', () => {
+  for (const [gold, expected] of [[0, 4], [3, 4], [8, 4], [9, 5], [50, 25], [101, 51]]) {
+    assert.equal(getDeathGoldDropCount(gold), expected)
+  }
+  assert.throws(() => getDeathGoldDropCount(-1), /non-negative safe integer/)
+  assert.throws(() => getDeathGoldDropCount(1.5), /non-negative safe integer/)
 })
 
 test('one nearest player collects each coin, with stable tie-breaking', () => {

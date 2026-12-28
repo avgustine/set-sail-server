@@ -4,10 +4,38 @@ export interface MovementInput {
   aimAngle?: number
 }
 
+export interface WindVelocity {
+  x: number
+  z: number
+}
+
 export interface MotionCommand {
   movement: MovementInput
   speed: number
   turnSpeed: number
+  windVelocity?: WindVelocity
+}
+
+const WIND_SPEED_SCALE = 0.2
+const WIND_VECTORS: Readonly<Record<string, WindVelocity>> = {
+  n: { x: 0, z: -1 },
+  ne: { x: Math.SQRT1_2, z: -Math.SQRT1_2 },
+  e: { x: 1, z: 0 },
+  se: { x: Math.SQRT1_2, z: Math.SQRT1_2 },
+  s: { x: 0, z: 1 },
+  sw: { x: -Math.SQRT1_2, z: Math.SQRT1_2 },
+  w: { x: -1, z: 0 },
+  nw: { x: -Math.SQRT1_2, z: -Math.SQRT1_2 },
+}
+
+export function getWindVelocity(direction: string, speedMS: number, response: number): WindVelocity {
+  if (!Number.isFinite(speedMS) || speedMS < 0) throw new RangeError('Wind speed must be non-negative and finite')
+  if (!Number.isFinite(response) || response < 0) throw new RangeError('Wind response must be non-negative and finite')
+  if (direction === 'calm') return { x: 0, z: 0 }
+  const vector = WIND_VECTORS[direction]
+  if (!vector) throw new RangeError(`Unknown wind direction: ${direction}`)
+  const scale = speedMS * response * WIND_SPEED_SCALE
+  return { x: vector.x * scale, z: vector.z * scale }
 }
 
 export function updateSpeed(

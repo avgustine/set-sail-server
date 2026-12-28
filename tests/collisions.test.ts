@@ -45,6 +45,17 @@ test('collisions remove blocked momentum and allow reversing away', () => {
   assert.ok(Math.abs(ship.z - 5.3) < 2e-6)
 })
 
+test('wind adds drift without changing the ship propulsion speed', () => {
+  const ship = { x: 0, z: 0, angle: 0, scale: 1 }
+  const command: MotionCommand = {
+    movement: { forward: 0, turn: 0 }, speed: 10, turnSpeed: 2.4, windVelocity: { x: 2, z: 0 },
+  }
+  moveShipsWithInertia(new Map([['ship', ship]]), [], new Map([['ship', command]]), 0.5, 120)
+  assert.equal(ship.x, 1)
+  assert.equal(ship.z, -5)
+  assert.equal(command.speed, 10)
+})
+
 test('very high speeds cannot skip a chest within a tick', () => {
   const ship = { x: 0, z: 10, angle: 0, scale: 1 }
   const players = new Map([['ship', ship]])

@@ -1,4 +1,4 @@
-import type { GameConfig } from '../../game-config.ts'
+import type { GameConfig, WindConfig, WindDirection } from '../../game-config.ts'
 import { Hurricane } from '../../rooms/ocean/state.ts'
 
 export const WEATHER_ZONE_SIZE = 40
@@ -21,11 +21,15 @@ export interface WeatherSnapshot {
   previousSeed: number
   seed: number
   progress: number
+  windDirection?: string
+  windSpeedMS?: number
   weights: ReadonlyMap<string, number>
   hurricanes?: ReadonlyMap<string, HurricaneSnapshot>
 }
 
-interface MutableWeather extends Omit<WeatherSnapshot, 'weights' | 'hurricanes'> {
+interface MutableWeather extends Omit<WeatherSnapshot, 'weights' | 'hurricanes' | 'windDirection' | 'windSpeedMS'> {
+  windDirection: string
+  windSpeedMS: number
   weights: Map<string, number>
   hurricanes: Map<string, HurricaneSnapshot>
 }
@@ -73,6 +77,9 @@ function selectWeather(weights: readonly [string, number][], total: number, valu
   }
   throw new Error('Unable to select weather from configured weights')
 }
+
+const WIND_DIRECTIONS: readonly WindDirection[] = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw']
+const DEFAULT_WIND_CONFIG: WindConfig = { chance: 0, strategy: 'random', strengthUpToMS: 12 }
 
 function getWeights(weather: WeatherSnapshot): { weights: [string, number][], total: number } {
   const weights = [...weather.weights].filter(([, weight]) => weight > 0).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
@@ -139,16 +146,19 @@ export function* weatherZoneChanges(
 
 export function createWeatherSystem(
   state: MutableWeather,
-  config: GameConfig['weather'],
+  config: Record<string, { chance: number }>,
   now: number,
   random: () => number = Math.random,
   onChange?: (initial: boolean) => void,
   options?: { hurricane: GameConfig['events']['hurricane'], worldHalfSize: number },
+  windConfig: WindConfig = DEFAULT_WIND_CONFIG,
 ) {
   state.zoneSize = WEATHER_ZONE_SIZE
   state.hurricanes.clear()
   state.weights.clear()
-  for (const [name, setting] of Object.entries(config)) state.weights.set(name, setting.chance)
+  for (const [name, setting] of Object.entries(config)) {
+    if (name !== 'wind') state.weights.set(name, setting.chance)
+  }
   if (![...state.weights.values()].some((weight) => weight > 0)) {
     throw new Error('Weather weights must contain a positive value')
   }
@@ -190,7 +200,36 @@ export function createWeatherSystem(
       naturalIds.add(addHurricane(x, z, category, time))
     }
   }
+  function updateWind(): void {
+    if (windConfig.chance === 0 || random() >= windConfig.chance) {
+      state.windDirection = 'calm'
+      state.windSpeedMS = 0
+      return
+    }
+    const directions = windConfig.strategy === 'random' ? WIND_DIRECTIONS : windConfig.strategy
+    const directionIndex = Math.min(directions.length - 1, Math.floor(random() * directions.length))
+    const direction = directions[directionIndex]
+    if (!direction) throw new Error('Wind direction list must not be empty')
+    state.windDirection = direction
+    state.windSpeedMS = windConfig.strengthUpToMS === 1
+      ? 1
+      : 1 + random() * (windConfig.strengthUpToMS - 1)
+  }
+  function setDebugWind(mode: 'calm' | 'max'): void {
+    if (mode === 'calm') {
+      state.windDirection = 'calm'
+      state.windSpeedMS = 0
+      return
+    }
+    const directions = windConfig.strategy === 'random' ? WIND_DIRECTIONS : windConfig.strategy
+    const directionIndex = Math.min(directions.length - 1, Math.floor(random() * directions.length))
+    const direction = directions[directionIndex]
+    if (!direction) throw new Error('Wind direction list must not be empty')
+    state.windDirection = direction
+    state.windSpeedMS = windConfig.strengthUpToMS
+  }
   generateHurricanes(now)
+  updateWind()
   onChange?.(true)
 
   function update(time: number): void {
@@ -199,6 +238,7 @@ export function createWeatherSystem(
       state.seed = nextSeed()
       transitionStarted = nextChange
       generateHurricanes(nextChange)
+      updateWind()
       nextChange += WEATHER_CHANGE_MS
       onChange?.(false)
     }
@@ -211,6 +251,7 @@ export function createWeatherSystem(
 
   return {
     update,
+    setDebugWind,
     sampleAt: (x: number, z: number) => sampleWeatherAt(state, x, z),
     spawnHurricane: (x: number, z: number, time: number) => {
       if (debugId !== undefined) {

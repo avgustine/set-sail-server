@@ -49,6 +49,8 @@ export const Weather = schema({
   previousSeed: t.uint32(),
   seed: t.uint32(),
   progress: t.float64(),
+  windDirection: t.string(),
+  windSpeedMS: t.float32(),
   weights: t.map('float64'),
   hurricanes: t.map(Hurricane),
 })

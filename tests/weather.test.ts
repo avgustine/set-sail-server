@@ -37,6 +37,42 @@ test('weather changes every 90 seconds and transitions using server time', () =>
   ])
 })
 
+test('wind rolls with each weather change and obeys configured direction and speed limits', () => {
+  const state = new Weather()
+  const values = [0.25, 0.2, 0.6, 0.5, 0.9, 0.8]
+  const weather = createWeatherSystem(
+    state, { sunny: { chance: 1 } }, 0,
+    () => {
+      const value = values.shift()
+      if (value === undefined) throw new Error('Unexpected random draw')
+      return value
+    },
+    undefined, undefined,
+    { chance: 0.5, strategy: ['sw', 'ne'], strengthUpToMS: 12 },
+  )
+
+  assert.equal(state.windDirection, 'ne')
+  assert.equal(state.windSpeedMS, 6.5)
+  weather.update(90_000)
+  assert.equal(state.windDirection, 'calm')
+  assert.equal(state.windSpeedMS, 0)
+  assert.equal(values.length, 0)
+})
+
+test('debug wind forces calm or maximum speed using only configured directions', () => {
+  const state = new Weather()
+  const weather = createWeatherSystem(state, { sunny: { chance: 1 } }, 0, () => 0.5, undefined, undefined, {
+    chance: 0, strategy: ['sw', 'ne'], strengthUpToMS: 12,
+  })
+
+  weather.setDebugWind('max')
+  assert.equal(state.windDirection, 'ne')
+  assert.equal(state.windSpeedMS, 12)
+  weather.setDebugWind('calm')
+  assert.equal(state.windDirection, 'calm')
+  assert.equal(state.windSpeedMS, 0)
+})
+
 test('weather uses relative weights and smoothly blends zones and changes', () => {
   const snapshot: WeatherSnapshot = {
     zoneSize: 40, previousSeed: 12, seed: 345, progress: 1,

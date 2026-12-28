@@ -19,7 +19,10 @@ async function waitFor(predicate: () => boolean, description: string): Promise<v
 test('two clients share authoritative movement and disconnect cleanly', async (t) => {
   const logged: string[] = []
   t.mock.method(console, 'info', (message: string) => { logged.push(message) })
-  const server = createGameServer(loadGameConfig(undefined, null))
+  const config = loadGameConfig(undefined, null)
+  const server = createGameServer({
+    ...config, weather: { ...config.weather, wind: { ...config.weather.wind, chance: 0 } },
+  })
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()
   assert.ok(address && typeof address !== 'string')

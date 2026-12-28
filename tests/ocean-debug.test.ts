@@ -23,7 +23,7 @@ for (const debug of [false, true]) {
     t.mock.method(console, 'info', () => {})
     const config = loadGameConfig(undefined, null)
     const server = createGameServer({
-      ...config, goldCount: 0, weather: { sunny: { chance: 1 } },
+      ...config, goldCount: 0, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
       events: { hurricane: { ...config.events.hurricane, count: 0 } }, chests: { ...config.chests, count: 0 },
     }, debug)
     await listenGameServer(server, 0, '127.0.0.1')
@@ -56,8 +56,9 @@ for (const debug of [false, true]) {
       target.send('debug_gold', { targetId: observer.sessionId, amount: 1000 })
       target.send('debug_teleport', { direction: 'south' })
       target.send('debug_hurricane')
-      await waitFor(() => rejected.length === 4, 'debug rejections')
-      assert.deepEqual(rejected.map((event) => event.reason), ['disabled', 'disabled', 'disabled', 'disabled'])
+      target.send('debug_wind', { mode: 'calm' })
+      await waitFor(() => rejected.length === 5, 'debug rejections')
+      assert.deepEqual(rejected.map((event) => event.reason), Array(5).fill('disabled'))
       await delay(1200)
       assert.equal(ship.burning, false)
       assert.equal(ship.health, ship.maxHealth)
@@ -94,11 +95,49 @@ for (const debug of [false, true]) {
   })
 }
 
+test('debug wind switches between calm and maximum configured wind for all clients', async (t) => {
+  t.mock.method(console, 'info', () => {})
+  const config = loadGameConfig(undefined, null)
+  const wind = { ...config.weather.wind, chance: 0 }
+  wind.strategy = ['sw', 'ne']
+  const server = createGameServer({
+    ...config, goldCount: 0, weather: { ...config.weather, wind, sunny: { chance: 1 } },
+    chests: { ...config.chests, count: 0 },
+  }, true)
+  await listenGameServer(server, 0, '127.0.0.1')
+  const address = server.transport.server?.address()
+  assert.ok(address && typeof address !== 'string')
+  const client = new Client(`http://127.0.0.1:${address.port}`)
+  const rooms: Awaited<ReturnType<typeof client.joinOrCreate>>[] = []
+  t.after(async () => {
+    await Promise.all(rooms.map((room) => room.leave()))
+    await server.gracefullyShutdown(false)
+  })
+
+  const first = await client.joinOrCreate('ocean', { name: 'First' })
+  rooms.push(first)
+  const second = await client.joinOrCreate('ocean', { name: 'Second' })
+  rooms.push(second)
+  const room = matchMaker.getLocalRoomById(first.roomId)
+  assert.ok(room instanceof OceanRoom)
+  await waitFor(() => first.state?.weather?.windDirection === 'calm' &&
+    second.state?.weather?.windDirection === 'calm', 'initial calm wind')
+  first.send('debug_wind', { mode: 'max' })
+  await waitFor(() => first.state.weather.windSpeedMS === wind.strengthUpToMS &&
+    second.state.weather.windSpeedMS === wind.strengthUpToMS, 'maximum wind replication')
+  assert.ok(['sw', 'ne'].includes(first.state.weather.windDirection))
+  assert.equal(first.state.weather.windDirection, second.state.weather.windDirection)
+
+  first.send('debug_wind', { mode: 'calm' })
+  await waitFor(() => first.state.weather.windDirection === 'calm' && second.state.weather.windDirection === 'calm' &&
+    first.state.weather.windSpeedMS === 0 && second.state.weather.windSpeedMS === 0, 'calm wind replication')
+})
+
 test('debug hurricane follows the requester, is shared and can be replaced', async (t) => {
   t.mock.method(console, 'info', () => {})
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
-    ...config, goldCount: 0, weather: { rain: { chance: 1 } },
+    ...config, goldCount: 0, weather: { wind: config.weather.wind, rain: { chance: 1 } },
     events: { hurricane: { count: 2, rarity: 1, categoryUpTo: 5 } }, chests: { ...config.chests, count: 0 },
   }, true)
   await listenGameServer(server, 0, '127.0.0.1')
@@ -204,7 +243,9 @@ test('debug teleport moves only the requesting ship safely and synchronizes all 
   t.mock.method(console, 'info', () => {})
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
-    ...config, goldCount: 0, weather: { sunny: { chance: 1 } }, chests: { ...config.chests, count: 0 },
+    ...config, goldCount: 0, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
+    ships: { ...config.ships, sailShip: { ...config.ships.sailShip, windResponse: 0 } },
+    chests: { ...config.chests, count: 0 },
   }, true)
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()

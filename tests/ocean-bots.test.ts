@@ -20,7 +20,7 @@ async function waitFor(predicate: () => boolean, description: string): Promise<v
 test('disabled bots do not spawn even when a count is configured', async (t) => {
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
-    ...config, goldCount: 0, weather: { sunny: { chance: 1 } },
+    ...config, goldCount: 0, weather: { wind: config.weather.wind, sunny: { chance: 1 } },
     chests: { ...config.chests, count: 0 },
     bots: { ...config.bots, enabled: false, count: 2, respawnSeconds: 0 },
   })
@@ -41,7 +41,7 @@ test('disabled bots do not spawn even when a count is configured', async (t) => 
 test('bots share the room, respawn after the configured delay and disappear with the last human', async (t) => {
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
-    ...config, goldCount: 0, weather: { sunny: { chance: 1 } },
+    ...config, goldCount: 0, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
     chests: { ...config.chests, count: 0 },
     bots: { ...config.bots, enabled: true, count: 2, respawnSeconds: 0.8, botNames: ['Ares'] },
   })
@@ -68,6 +68,7 @@ test('bots share the room, respawn after the configured delay and disappear with
   assert.equal(bot.name, 'Ares 🤖')
   assert.equal(first.state.players.get(botId).name, 'Ares 🤖')
   const human = serverRoom.state.players.get(first.sessionId)!
+  bot.gold = 0
   let destroyedAt = 0
   let respawnedAt = 0
   const deletePlayer = serverRoom.state.players.delete.bind(serverRoom.state.players)
@@ -99,6 +100,9 @@ test('bots share the room, respawn after the configured delay and disappear with
   }
 
   await destroy(botId)
+  assert.equal(serverRoom.state.coins.size, 4)
+  serverRoom.state.coins.clear()
+  serverRoom['scatteringCoins'].clear()
   await delay(200)
   assert.equal(serverRoom.state.players.size, 2)
   await waitFor(() => serverRoom.state.players.size === 3, 'bot respawn')
@@ -131,7 +135,7 @@ test('bots share the room, respawn after the configured delay and disappear with
 test('bots collect coins and shoot ships and chests using the authoritative simulation', async (t) => {
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
-    ...config, goldCount: 0, weather: { sunny: { chance: 1 } },
+    ...config, goldCount: 0, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
     chests: { ...config.chests, count: 0 },
     bots: { ...config.bots, enabled: true, count: 1, respawnSeconds: 1 },
   })
@@ -172,7 +176,7 @@ test('bots collect coins and shoot ships and chests using the authoritative simu
 test('bots shoot other bots and are removed when the last human is destroyed', async (t) => {
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
-    ...config, goldCount: 0, weather: { sunny: { chance: 1 } },
+    ...config, goldCount: 0, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
     chests: { ...config.chests, count: 0 },
     bots: { ...config.bots, enabled: true, count: 2, respawnSeconds: 1 },
   })
