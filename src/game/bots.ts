@@ -1,5 +1,7 @@
 import type { MovementInput } from './ship/movement.ts'
-import { isShipPositionFree, type CollisionShip, type Point } from './ship/collision/geometry.ts'
+import {
+  isShipPositionFree, type CircleObstacle, type CollisionShip, type Point,
+} from './ship/collision/geometry.ts'
 import { findFreePosition } from './ship/collision/position.ts'
 
 interface Position {
@@ -15,7 +17,7 @@ export function randomBotName(names: readonly string[], random: () => number = M
 
 export function findBotSpawn(
   ship: CollisionShip, players: Iterable<CollisionShip>, chests: Iterable<Point>, worldHalfSize: number,
-  random: () => number = Math.random,
+  random: () => number = Math.random, circles: readonly CircleObstacle[] = [],
 ): Point | undefined {
   const others = [...players]
   const obstacles = [...chests]
@@ -23,11 +25,11 @@ export function findBotSpawn(
   let candidate = ship
   for (let attempt = 0; attempt < 1000; attempt++) {
     candidate = { ...ship, x: (random() * 2 - 1) * limit, z: (random() * 2 - 1) * limit }
-    if (isShipPositionFree(candidate, others, obstacles, worldHalfSize)) {
+    if (isShipPositionFree(candidate, others, obstacles, worldHalfSize, circles)) {
       return { x: candidate.x, z: candidate.z }
     }
   }
-  return findFreePosition(candidate, others, obstacles, worldHalfSize)
+  return findFreePosition(candidate, others, obstacles, worldHalfSize, circles)
 }
 
 export function botMovement(

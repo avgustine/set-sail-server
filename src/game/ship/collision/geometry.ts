@@ -5,6 +5,10 @@ export interface Point {
   z: number
 }
 
+export interface CircleObstacle extends Point {
+  radius: number
+}
+
 export interface CollisionShip extends Point {
   angle: number
   scale: number
@@ -57,8 +61,23 @@ function overlaps(first: Box, second: Box): boolean {
   )
 }
 
+function overlapsCircle(box: Box, circle: CircleObstacle): boolean {
+  const difference = { x: circle.x - box.x, z: circle.z - box.z }
+  const [width, length] = axes(box)
+  const widthDistance = Math.max(-box.halfWidth, Math.min(box.halfWidth, dot(difference, width)))
+  const lengthDistance = Math.max(-box.halfLength, Math.min(box.halfLength, dot(difference, length)))
+  const nearest = {
+    x: box.x + width.x * widthDistance + length.x * lengthDistance,
+    z: box.z + width.z * widthDistance + length.z * lengthDistance,
+  }
+  const dx = circle.x - nearest.x
+  const dz = circle.z - nearest.z
+  return dx * dx + dz * dz < circle.radius * circle.radius - EPSILON
+}
+
 export function isShipPositionFree(
   ship: CollisionShip, players: Iterable<CollisionShip>, chests: Iterable<Point>, worldHalfSize: number,
+  circles: Iterable<CircleObstacle> = [],
 ): boolean {
   const limit = worldHalfSize - 2 * ship.scale
   if (Math.abs(ship.x) > limit + EPSILON || Math.abs(ship.z) > limit + EPSILON) return false
@@ -68,6 +87,9 @@ export function isShipPositionFree(
   }
   for (const chest of chests) {
     if (overlaps(box, chestBox(chest))) return false
+  }
+  for (const circle of circles) {
+    if (overlapsCircle(box, circle)) return false
   }
   return true
 }

@@ -5,6 +5,7 @@ import { matchMaker } from '@colyseus/core'
 import { Client } from '@colyseus/sdk'
 import { loadGameConfig } from '../src/game-config.ts'
 import { OceanRoom } from '../src/rooms/ocean/ocean-room.ts'
+import { Iceberg } from '../src/rooms/ocean/state.ts'
 import { createGameServer, listenGameServer } from '../src/server.ts'
 
 async function waitFor(predicate: () => boolean, description: string): Promise<void> {
@@ -27,6 +28,7 @@ test('clients receive only nearby entities while leaderboards remain global', as
       sunny: { chance: 1 },
       thunderstorm: { chance: 0 },
     },
+    events: { ...config.events, iceberg: { ...config.events.iceberg, count: 0 } },
   })
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()
@@ -78,6 +80,15 @@ test('clients receive only nearby entities while leaderboards remain global', as
   await waitFor(() => first.state.chests?.size === serverRoom.state.chests.size &&
     (second.state.chests?.size ?? 0) === 0, 'nearby-only chest state')
 
+  const iceberg = new Iceberg()
+  iceberg.x = firstNearbyPosition
+  iceberg.z = firstNearbyPosition
+  iceberg.radius = 3
+  iceberg.ttlSeconds = 20
+  serverRoom.state.icebergs.set('test', iceberg)
+  await waitFor(() => first.state.icebergs?.has('test') &&
+    second.state.icebergs?.has('test') === false, 'nearby-only iceberg state')
+
   await waitFor(() => leaderboard.some(({ id }) => id === second.sessionId), 'global leaderboard update')
 
   first.send('fire')
@@ -99,6 +110,10 @@ test('clients receive only nearby entities while leaderboards remain global', as
     chest.x = secondNearbyPosition
     chest.z = secondNearbyPosition
   }
+  iceberg.x = secondNearbyPosition
+  iceberg.z = secondNearbyPosition
+  await waitFor(() => first.state.icebergs?.has('test') === false &&
+    second.state.icebergs?.has('test'), 'iceberg visibility transferred between clients')
   const coinId = serverRoom.state.coins.keys().next().value
   const chestId = serverRoom.state.chests.keys().next().value
   assert.ok(coinId !== undefined && chestId !== undefined)

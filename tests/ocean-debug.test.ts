@@ -24,7 +24,10 @@ for (const debug of [false, true]) {
     const config = loadGameConfig(undefined, null)
     const server = createGameServer({
       ...config, goldCount: 0, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
-      events: { hurricane: { ...config.events.hurricane, count: 0 } }, chests: { ...config.chests, count: 0 },
+      events: {
+        hurricane: { ...config.events.hurricane, count: 0 },
+        iceberg: { ...config.events.iceberg, count: 0 },
+      }, chests: { ...config.chests, count: 0 },
     }, debug)
     await listenGameServer(server, 0, '127.0.0.1')
     const address = server.transport.server?.address()
@@ -56,9 +59,10 @@ for (const debug of [false, true]) {
       target.send('debug_gold', { targetId: observer.sessionId, amount: 1000 })
       target.send('debug_teleport', { direction: 'south' })
       target.send('debug_hurricane')
+      target.send('debug_iceberg')
       target.send('debug_wind', { mode: 'calm' })
-      await waitFor(() => rejected.length === 5, 'debug rejections')
-      assert.deepEqual(rejected.map((event) => event.reason), Array(5).fill('disabled'))
+      await waitFor(() => rejected.length === 6, 'debug rejections')
+      assert.deepEqual(rejected.map((event) => event.reason), Array(6).fill('disabled'))
       await delay(1200)
       assert.equal(ship.burning, false)
       assert.equal(ship.health, ship.maxHealth)
@@ -75,6 +79,12 @@ for (const debug of [false, true]) {
     assert.deepEqual(strikes[0], { x: ship.x, z: ship.z, targetId: target.sessionId })
     assert.deepEqual(seen[0], strikes[0])
     assert.equal(other.burning, false)
+    target.send('debug_iceberg')
+    await waitFor(() => room.state.icebergs.size === 1 && target.state.icebergs?.size === 1,
+      'debug iceberg spawn')
+    const iceberg = room.state.icebergs.values().next().value
+    assert.ok(iceberg)
+    assert.ok(Math.hypot(iceberg.x - ship.x, iceberg.z - ship.z) >= 13)
     target.send('debug_gold', { targetId: observer.sessionId, amount: 1000 })
     await waitFor(() => observer.state.players.get(target.sessionId)?.gold === 25 &&
       target.state.players.get(target.sessionId)?.stage === 1, 'shared first growth')
@@ -137,8 +147,12 @@ test('debug hurricane follows the requester, is shared and can be replaced', asy
   t.mock.method(console, 'info', () => {})
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
-    ...config, goldCount: 0, weather: { wind: config.weather.wind, rain: { chance: 1 } },
-    events: { hurricane: { count: 2, rarity: 1, categoryUpTo: 5 } }, chests: { ...config.chests, count: 0 },
+    ...config, goldCount: 0,
+    weather: { wind: { ...config.weather.wind, chance: 0 }, rain: { chance: 1 } },
+    events: {
+      hurricane: { count: 2, rarity: 1, categoryUpTo: 5 },
+      iceberg: { ...config.events.iceberg, count: 0 },
+    }, chests: { ...config.chests, count: 0 },
   }, true)
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()

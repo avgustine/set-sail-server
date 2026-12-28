@@ -19,7 +19,8 @@
     "thunderstorm": { "chance": 0.05 }
   },
   "events": {
-    "hurricane": { "count": 2, "rarity": 0.05, "categoryUpTo": 5 }
+    "hurricane": { "count": 2, "rarity": 0.05, "categoryUpTo": 5 },
+    "iceberg": { "count": 0, "rarity": 0.05, "ttlSeconds": 20 }
   },
   "chests": {
     "count": 10,

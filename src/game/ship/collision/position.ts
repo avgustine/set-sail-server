@@ -1,5 +1,5 @@
 import {
-  axes, chestBox, EPSILON, isShipPositionFree, shipBox, type Box, type CollisionShip, type Point,
+  axes, chestBox, EPSILON, isShipPositionFree, shipBox, type Box, type CircleObstacle, type CollisionShip, type Point,
 } from './geometry.ts'
 
 function corners(box: Box): Point[] {
@@ -54,11 +54,15 @@ function intersection(a: Point, b: Point, c: Point, d: Point): Point | undefined
 }
 
 function findPosition(
-  shapes: readonly CollisionShip[], others: readonly CollisionShip[], chestList: readonly Point[], worldHalfSize: number,
+  shapes: readonly CollisionShip[], others: readonly CollisionShip[], chestList: readonly Point[],
+  worldHalfSize: number, circles: readonly CircleObstacle[],
 ): Point | undefined {
   const ship = shapes[0]!
   const isFree = (point: Point) => shapes.every((shape) =>
-    isShipPositionFree({ x: point.x, z: point.z, angle: shape.angle, scale: shape.scale }, others, chestList, worldHalfSize),
+    isShipPositionFree(
+      { x: point.x, z: point.z, angle: shape.angle, scale: shape.scale },
+      others, chestList, worldHalfSize, circles,
+    ),
   )
   if (isFree(ship)) return { x: ship.x, z: ship.z }
   const limit = worldHalfSize - 2 * ship.scale
@@ -67,6 +71,9 @@ function findPosition(
     ...shapes.flatMap((shape) => [
       ...others.map((other) => forbiddenArea(shape, shipBox(other))),
       ...chestList.map((chest) => forbiddenArea(shape, chestBox(chest))),
+      ...circles.map((circle) => forbiddenArea(shape, {
+        x: circle.x, z: circle.z, angle: 0, halfWidth: circle.radius, halfLength: circle.radius,
+      })),
     ]),
     [{ x: -limit, z: -limit }, { x: limit, z: -limit }, { x: limit, z: limit }, { x: -limit, z: limit }],
   ]
@@ -106,14 +113,15 @@ function findPosition(
 
 export function findFreePosition(
   ship: CollisionShip, players: Iterable<CollisionShip>, chests: Iterable<Point>, worldHalfSize: number,
+  circles: readonly CircleObstacle[] = [],
 ): Point | undefined {
   const others = [...players].filter((other) => other !== ship)
-  return findPosition([ship], others, [...chests], worldHalfSize)
+  return findPosition([ship], others, [...chests], worldHalfSize, circles)
 }
 
 export function findFreeTurnPosition(
   ship: CollisionShip, targetAngle: number, players: readonly CollisionShip[], chests: readonly Point[],
-  worldHalfSize: number,
+  worldHalfSize: number, circles: readonly CircleObstacle[] = [],
 ): Point | undefined {
   // The correction must leave room for the original, intermediate and final angles.
   const shapes = [
@@ -121,5 +129,5 @@ export function findFreeTurnPosition(
     { x: ship.x, z: ship.z, angle: (ship.angle + targetAngle) / 2, scale: ship.scale },
     { x: ship.x, z: ship.z, angle: targetAngle, scale: ship.scale },
   ]
-  return findPosition(shapes, players, chests, worldHalfSize)
+  return findPosition(shapes, players, chests, worldHalfSize, circles)
 }

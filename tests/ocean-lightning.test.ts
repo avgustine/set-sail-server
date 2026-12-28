@@ -21,7 +21,10 @@ test('lightning and fatal burning are shared with clients without a projectile a
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config, goldCount: 0, weather: { wind: config.weather.wind, thunderstorm: { chance: 1 } },
-    events: { hurricane: { ...config.events.hurricane, count: 0 } }, chests: { ...config.chests, count: 0 },
+    events: {
+      hurricane: { ...config.events.hurricane, count: 0 },
+      iceberg: { ...config.events.iceberg, count: 0 },
+    }, chests: { ...config.chests, count: 0 },
   })
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()

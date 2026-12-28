@@ -2,8 +2,12 @@ import { ErrorCode, Room, ServerError, type AuthContext, type Client } from '@co
 import { StateView, type Schema } from '@colyseus/schema'
 import type { GameConfig } from '../../game-config.ts'
 import {
-  getWindVelocity, readMovement, updateSpeed, type MotionCommand, type MovementInput,
+  clampShipPosition, getWindVelocity, readMovement, updateSpeed, type MotionCommand, type MovementInput,
 } from '../../game/ship/movement.ts'
+import {
+  createIcebergSystem, shipCollisionRadius, type IcebergEntity,
+} from '../../game/events/icebergs.ts'
+import { isShipPositionFree, type CircleObstacle } from '../../game/ship/collision/geometry.ts'
 import { moveShips } from '../../game/ship/collision/motion.ts'
 import { findFreePosition } from '../../game/ship/collision/position.ts'
 import { getShipStage } from '../../game/ship/stages.ts'
@@ -19,7 +23,7 @@ import {
   type ScatteringCoin,
 } from '../../game/world-rewards/gold.ts'
 import { logPlayerConnected, logPlayerHit, logWeatherChanged } from '../../logging/game-events.ts'
-import { Chest, GoldCoin, OceanState, Player, Projectile } from './state.ts'
+import { Chest, GoldCoin, Iceberg, OceanState, Player, Projectile } from './state.ts'
 
 interface TimedInput {
   movement: MovementInput
@@ -64,6 +68,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
   state = new OceanState()
   private movementInputs = new Map<string, TimedInput>()
   private movementSpeeds = new Map<string, number>()
+  private slowedUntil = new Map<string, number>()
   private humanPlayers = new Set<string>()
   private bots = new Map<string, number>()
   private botNames = new Map<number, string>()
@@ -72,6 +77,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
   private nextBotSpawnAttempt = 0
   private combat!: ReturnType<typeof createCombat>
   private chests!: ReturnType<typeof createChestSystem>
+  private icebergs!: ReturnType<typeof createIcebergSystem>
   private weather!: ReturnType<typeof createWeatherSystem>
   private fire!: ReturnType<typeof createFireSystem>
   private lightning!: ReturnType<typeof createLightningSystem>
@@ -87,6 +93,10 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     this.gameConfig = gameConfig
     this.worldHalfSize = gameConfig.mapSize / 2
     this.state.worldSize = gameConfig.mapSize
+    this.icebergs = createIcebergSystem(
+      this.state.icebergs, gameConfig.events.iceberg, () => this.state.players,
+      () => this.state.chests.values(), this.worldHalfSize, () => new Iceberg(),
+    )
     this.weather = createWeatherSystem(this.state.weather, gameConfig.weather, performance.now(), Math.random, (initial) => {
       const weather = this.state.weather
       logWeatherChanged({
@@ -94,6 +104,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         previousSeed: initial ? null : weather.previousSeed, zoneSize: weather.zoneSize,
         zones: weatherZoneChanges(weather, this.worldHalfSize, initial),
       })
+      this.icebergs.rollSpawn()
     }, { hurricane: gameConfig.events.hurricane, worldHalfSize: this.worldHalfSize }, gameConfig.weather.wind)
     this.fire = createFireSystem(this.state.players, (id, health) => this.onFireDamage(id, health))
     this.lightning = createLightningSystem(
@@ -165,6 +176,13 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       if (!player) return
       this.weather.spawnHurricane(player.x, player.z, performance.now())
     })
+    this.onMessage('debug_iceberg', (client) => {
+      const player = getDebugPlayer(client)
+      if (!player) return
+      if (!this.icebergs.spawnNear(player.x, player.z)) {
+        client.send('debug_rejected', { reason: 'iceberg_no_space' })
+      }
+    })
     this.onMessage<unknown>('debug_wind', (client, value) => {
       if (!getDebugPlayer(client)) return
       if (typeof value !== 'object' || value === null || !('mode' in value) ||
@@ -190,7 +208,9 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         angle: player.angle, scale: player.scale,
       }
       const others = [...this.state.players.values()].filter((other) => other !== player)
-      const position = findFreePosition(destination, others, this.state.chests.values(), this.worldHalfSize)
+      const position = findFreePosition(
+        destination, others, this.state.chests.values(), this.worldHalfSize, this.icebergCircles(),
+      )
       if (!position) {
         client.send('debug_rejected', { reason: 'no_space' })
         return
@@ -213,6 +233,9 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       const windVelocity = getWindVelocity(
         this.state.weather.windDirection, this.state.weather.windSpeedMS, this.gameConfig.ships.sailShip.windResponse,
       )
+      const icebergWindVelocity = getWindVelocity(
+        this.state.weather.windDirection, this.state.weather.windSpeedMS, 1,
+      )
       const botCoins = this.bots.size > 0
         ? [...this.state.coins].filter(([id]) => !this.scatteringCoins.has(id)).map(([, coin]) => coin)
         : []
@@ -224,8 +247,15 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         const stage = getShipStage(player.gold, gameConfig.ships.sailShip.stages)
         const previousSpeed = this.movementSpeeds.get(id)
         if (previousSpeed === undefined) throw new Error(`Missing movement speed for player: ${id}`)
+        const slowedUntil = this.slowedUntil.get(id) ?? 0
+        if (slowedUntil > 0 && now >= slowedUntil) {
+          this.slowedUntil.delete(id)
+          player.frozen = false
+        }
+        const maxSpeed = stage.speed * (now < slowedUntil ? 0.5 : 1)
+        const cappedSpeed = Math.sign(previousSpeed) * Math.min(Math.abs(previousSpeed), maxSpeed)
         inputs.set(id, {
-          movement, speed: updateSpeed(previousSpeed, movement.forward, stage.speed, stage.acceleration, stage.deceleration, dt),
+          movement, speed: updateSpeed(cappedSpeed, movement.forward, maxSpeed, stage.acceleration, stage.deceleration, dt),
           turnSpeed: stage.turnSpeed,
           windVelocity,
         })
@@ -241,6 +271,8 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       this.fire.update(now)
       this.lightning.update(now)
       this.chests.update(now)
+      this.icebergs.update(dt, icebergWindVelocity, (playerId, iceberg, normal) =>
+        this.onIcebergCollision(playerId, iceberg, normal, now))
       updateGoldDrops(this.state.coins, this.scatteringCoins, dt)
       const collected = collectGold(
         this.state.coins, this.state.players, this.worldHalfSize, gameConfig.ships.sailShip.stages,
@@ -299,14 +331,60 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     player.maxHealth = stage.maxHealth
     player.health = stage.maxHealth
     player.burning = false
+    player.frozen = false
     player.weaponId = CANNON.id
+    const icebergCircles = this.icebergCircles()
     const position = randomSpawn
-      ? findBotSpawn(player, this.state.players.values(), this.state.chests.values(), this.worldHalfSize)
-      : findFreePosition(player, this.state.players.values(), this.state.chests.values(), this.worldHalfSize)
+      ? findBotSpawn(
+        player, this.state.players.values(), this.state.chests.values(), this.worldHalfSize, Math.random, icebergCircles,
+      )
+      : findFreePosition(
+        player, this.state.players.values(), this.state.chests.values(), this.worldHalfSize, icebergCircles,
+      )
     if (!position) return undefined
     player.x = position.x
     player.z = position.z
     return player
+  }
+
+  private icebergCircles(exclude?: Pick<IcebergEntity, 'x' | 'z' | 'radius'>): CircleObstacle[] {
+    return [...this.state.icebergs.values()]
+      .filter((iceberg) => iceberg !== exclude)
+      .map(({ x, z, radius }) => ({ x, z, radius }))
+  }
+
+  private onIcebergCollision(
+    playerId: string, iceberg: IcebergEntity, normal: { x: number, z: number }, now: number,
+  ): void {
+    const player = this.state.players.get(playerId)
+    if (!player || player.health <= 0) return
+
+    const otherPlayers = [...this.state.players.values()].filter((other) => other !== player)
+    const chests = [...this.state.chests.values()]
+    const otherIcebergs = this.icebergCircles(iceberg)
+    const minimumSeparation = iceberg.radius + shipCollisionRadius(player.scale) + 0.25
+    const distance = Math.max(0, minimumSeparation - Math.hypot(player.x - iceberg.x, player.z - iceberg.z))
+    for (let extraDistance = 0; extraDistance <= 2; extraDistance += 0.5) {
+      const destination = {
+        x: player.x + normal.x * (distance + extraDistance),
+        z: player.z + normal.z * (distance + extraDistance),
+        angle: player.angle,
+        scale: player.scale,
+      }
+      clampShipPosition(destination, this.worldHalfSize)
+      if (Math.hypot(destination.x - iceberg.x, destination.z - iceberg.z) < minimumSeparation) continue
+      if (!isShipPositionFree(destination, otherPlayers, chests, this.worldHalfSize, otherIcebergs)) continue
+      player.x = destination.x
+      player.z = destination.z
+      break
+    }
+
+    if ((this.slowedUntil.get(playerId) ?? 0) <= now) {
+      player.health = Math.max(0, player.health - 10)
+      this.slowedUntil.set(playerId, now + 5000)
+      player.frozen = true
+      if (player.health === 0) this.onFireDamage(playerId, player.health)
+    }
   }
 
   private updateInterestViews(): void {
@@ -323,6 +401,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     syncInterestMap(view, this.state.coins, player.x, player.z)
     syncInterestMap(view, this.state.chests, player.x, player.z)
     syncInterestMap(view, this.state.projectiles, player.x, player.z)
+    syncInterestMap(view, this.state.icebergs, player.x, player.z)
   }
 
   private updateLeaderboards(now: number): void {
@@ -410,6 +489,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     this.fire.removePlayer(sessionId)
     this.movementInputs.delete(sessionId)
     this.movementSpeeds.delete(sessionId)
+    this.slowedUntil.delete(sessionId)
     this.state.players.delete(sessionId)
   }
 

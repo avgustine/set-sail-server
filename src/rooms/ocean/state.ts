@@ -8,6 +8,7 @@ export const Player = schema({
   gold: t.number(),
   health: t.number(),
   burning: t.boolean(),
+  frozen: t.boolean(),
   maxHealth: t.number(),
   stage: t.number(),
   scale: t.number(),
@@ -31,6 +32,13 @@ export const Projectile = schema({
   x: t.number(),
   z: t.number(),
   angle: t.number(),
+})
+
+export const Iceberg = schema({
+  x: t.number(),
+  z: t.number(),
+  radius: t.float32(),
+  ttlSeconds: t.float32(),
 })
 
 export const Hurricane = schema({
@@ -62,4 +70,5 @@ export const OceanState = schema({
   coins: t.map(GoldCoin).view(),
   chests: t.map(Chest).view(),
   projectiles: t.map(Projectile).view(),
+  icebergs: t.map(Iceberg).view(),
 })

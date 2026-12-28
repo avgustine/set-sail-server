@@ -60,16 +60,56 @@ test('game config accepts zero counts and validates all settings', () => {
 test('hurricane event settings validate independent probability and category bounds', () => {
   const config = loadGameConfig(undefined, null)
   assert.deepEqual(config.events.hurricane, { count: 2, rarity: 0.05, categoryUpTo: 5 })
+  const withIcebergDefaults = (hurricane: unknown) => ({
+    hurricane, iceberg: config.events.iceberg,
+  })
   for (const setting of [
     { count: 0, rarity: 0, categoryUpTo: 1 }, { count: 3, rarity: 1, categoryUpTo: 5 },
-  ]) assert.deepEqual(parseGameConfig({ ...config, events: { hurricane: setting } }).events.hurricane, setting)
+  ]) {
+    assert.deepEqual(
+      parseGameConfig({ ...config, events: withIcebergDefaults(setting) }).events.hurricane, setting,
+    )
+  }
   for (const invalid of [
     { count: -1 }, { count: 1.5 }, { count: 10001 }, { rarity: -0.01 }, { rarity: 1.01 },
     { rarity: NaN }, { categoryUpTo: 0 }, { categoryUpTo: 6 }, { categoryUpTo: 1.5 }, { extra: true },
   ]) assert.throws(() => parseGameConfig({
-    ...config, events: { hurricane: { ...config.events.hurricane, ...invalid } },
+    ...config, events: withIcebergDefaults({ ...config.events.hurricane, ...invalid }),
   }), /events\.hurricane/)
-  assert.throws(() => parseGameConfig({ ...config, events: { hurricane: null } }), /events\.hurricane/)
+  assert.throws(() => parseGameConfig({ ...config, events: withIcebergDefaults(null) }), /events\.hurricane/)
+})
+
+test('iceberg event settings validate count, rarity and lifetime', () => {
+  const config = loadGameConfig(undefined, null)
+  assert.deepEqual(config.events.iceberg, { count: 0, rarity: 0.05, ttlSeconds: 20 })
+  for (const setting of [
+    { count: 0, rarity: 0, ttlSeconds: 1 }, { count: 2, rarity: 1, ttlSeconds: 20 },
+    ...(['s', 'w', 'n', 'e'] as const).map((boundSpawn) => ({
+      count: 2, rarity: 0.05, ttlSeconds: 20, boundSpawn,
+    })),
+  ]) {
+    assert.deepEqual(
+      parseGameConfig({
+        ...config, events: { ...config.events, iceberg: setting },
+      }).events.iceberg,
+      setting,
+    )
+  }
+  for (const invalid of [
+    { count: -1 }, { count: 1.5 }, { count: 10001 }, { rarity: -0.01 }, { rarity: 1.01 },
+    { rarity: NaN }, { ttlSeconds: 0 }, { ttlSeconds: -1 }, { ttlSeconds: Infinity },
+    { ttlSeconds: 86401 }, { extra: true },
+    { boundSpawn: 'north' }, { boundSpawn: '' }, { boundSpawn: null },
+  ]) {
+    assert.throws(() => parseGameConfig({
+      ...config, events: {
+        ...config.events, iceberg: { ...config.events.iceberg, ...invalid },
+      },
+    }), /events\.iceberg/)
+  }
+  assert.throws(() => parseGameConfig({
+    ...config, events: { ...config.events, iceberg: null },
+  }), /events\.iceberg/)
 })
 
 test('ship stages require three ordered thresholds and valid speed and cannons', () => {

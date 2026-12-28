@@ -26,7 +26,15 @@ export interface GameConfig {
     sailShip: { stages: ShipStageConfig[], windResponse: number }
   }
   weather: WeatherConfig
-  events: { hurricane: { count: number, rarity: number, categoryUpTo: number } }
+  events: {
+    hurricane: { count: number, rarity: number, categoryUpTo: number }
+    iceberg: {
+      count: number
+      rarity: number
+      ttlSeconds: number
+      boundSpawn?: 's' | 'w' | 'n' | 'e'
+    }
+  }
   chests: {
     count: number
     respawnSeconds: number
@@ -109,11 +117,25 @@ function parseWindConfig(value: unknown): WindConfig {
 
 export function parseGameConfig(value: unknown): GameConfig {
   const config = record(value, 'game', ['mapSize', 'goldCount', 'ships', 'weather', 'events', 'chests', 'bots'])
-  const events = record(config.events, 'events', ['hurricane'])
+  const events = record(config.events, 'events', ['hurricane', 'iceberg'])
   const hurricane = record(events.hurricane, 'events.hurricane', ['count', 'rarity', 'categoryUpTo'])
+  const iceberg = record(events.iceberg, 'events.iceberg', ['count', 'rarity', 'ttlSeconds', 'boundSpawn'])
+  const boundSpawn = iceberg.boundSpawn
+  if (boundSpawn !== undefined &&
+      boundSpawn !== 's' && boundSpawn !== 'w' && boundSpawn !== 'n' && boundSpawn !== 'e') {
+    throw new TypeError('events.iceberg.boundSpawn must be "s", "w", "n" or "e"')
+  }
   if (typeof hurricane.rarity !== 'number' || !Number.isFinite(hurricane.rarity) ||
       hurricane.rarity < 0 || hurricane.rarity > 1) {
     throw new RangeError('events.hurricane.rarity must be between 0 and 1')
+  }
+  if (typeof iceberg.rarity !== 'number' || !Number.isFinite(iceberg.rarity) ||
+      iceberg.rarity < 0 || iceberg.rarity > 1) {
+    throw new RangeError('events.iceberg.rarity must be between 0 and 1')
+  }
+  if (typeof iceberg.ttlSeconds !== 'number' || !Number.isFinite(iceberg.ttlSeconds) ||
+      iceberg.ttlSeconds <= 0 || iceberg.ttlSeconds > 86400) {
+    throw new RangeError('events.iceberg.ttlSeconds must be between 0 and 86400')
   }
   const chests = record(config.chests, 'chests', ['count', 'respawnSeconds', 'rewardMin', 'rewardMax'])
   const bots = record(config.bots, 'bots', ['enabled', 'count', 'respawnSeconds', 'botNames'])
@@ -187,6 +209,11 @@ export function parseGameConfig(value: unknown): GameConfig {
       count: integer(hurricane.count, 'events.hurricane.count', 0, 10000),
       rarity: hurricane.rarity,
       categoryUpTo: integer(hurricane.categoryUpTo, 'events.hurricane.categoryUpTo', 1, 5),
+    }, iceberg: {
+      count: integer(iceberg.count, 'events.iceberg.count', 0, 10000),
+      rarity: iceberg.rarity,
+      ttlSeconds: iceberg.ttlSeconds,
+      ...(boundSpawn === undefined ? {} : { boundSpawn }),
     } },
     chests: {
       count: integer(chests.count, 'chests.count', 0, 10000),
