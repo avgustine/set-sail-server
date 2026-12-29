@@ -21,6 +21,28 @@ async function waitFor(predicate: () => boolean, description: string): Promise<v
   throw new Error(`Timed out waiting for ${description}`)
 }
 
+test('configured world corner radius is synchronized to clients', async (t) => {
+  // Arrange
+  const config = loadGameConfig(undefined, null)
+  const server = createGameServer({
+    ...config,
+    map: { ...config.map, cornerRadiusPercent: 35 },
+  })
+  await listenGameServer(server, 0, '127.0.0.1')
+  t.after(async () => { await server.gracefullyShutdown(false) })
+  const address = server.transport.server?.address()
+  if (!address || typeof address === 'string') throw new Error('Server address is unavailable')
+  const client = new Client(`http://127.0.0.1:${address.port}`)
+
+  // Act
+  const room = await client.joinOrCreate('ocean', { name: 'Boundary Test' })
+  t.after(async () => { await room.leave() })
+  await waitFor(() => room.state?.worldCornerRadiusPercent === 35, 'world corner radius')
+
+  // Assert
+  assert.equal(room.state.worldCornerRadiusPercent, 35)
+})
+
 test('server configuration sets shared map limits and gold count, not client options', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'set-sail-config-'))
   const file = join(directory, 'game.config.json')

@@ -9,6 +9,37 @@ interface Position {
   z: number
 }
 
+export type BotStrategy = 'collector' | 'killer'
+
+export interface BotTarget extends Position {
+  id: string
+  fleetId?: string
+  health: number
+}
+
+export function randomBotStrategy(random: () => number = Math.random): BotStrategy {
+  return random() < 0.5 ? 'collector' : 'killer'
+}
+
+export function nearestBotTarget(
+  botId: string,
+  ship: Position & { fleetId?: string },
+  targets: Iterable<BotTarget>,
+): BotTarget | undefined {
+  let nearest: BotTarget | undefined
+  let nearestDistance = Infinity
+  for (const target of targets) {
+    if (target.id === botId || target.health <= 0) continue
+    if (ship.fleetId !== undefined && target.fleetId === ship.fleetId) continue
+    const distance = (target.x - ship.x) ** 2 + (target.z - ship.z) ** 2
+    if (distance < nearestDistance) {
+      nearest = target
+      nearestDistance = distance
+    }
+  }
+  return nearest
+}
+
 export function randomBotName(names: readonly string[], random: () => number = Math.random): string {
   const name = names[Math.floor(random() * names.length)]
   if (!name) throw new Error('Cannot choose a bot name from an empty list')
@@ -40,7 +71,20 @@ export function findBotSpawn(
 
 export function botMovement(
   ship: Position, coins: Iterable<Position>, chests: Iterable<Position>,
+  strategy: BotStrategy = 'collector',
+  players: Iterable<BotTarget> = [],
 ): MovementInput {
+  if (strategy === 'killer') {
+    const target = nearestBotTarget('', ship, players)
+    if (!target || ((target.x - ship.x) ** 2 + (target.z - ship.z) ** 2) === 0) {
+      return { forward: 0, turn: 0 }
+    }
+    return {
+      forward: 1,
+      turn: 0,
+      aimAngle: Math.atan2(ship.x - target.x, ship.z - target.z),
+    }
+  }
   let nearest: Position | undefined
   let nearestDistance = Infinity
   for (const targets of [coins, chests]) {

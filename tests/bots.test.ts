@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { botMovement, findBotSpawn, randomBotName } from '../src/game/bots.ts'
+import {
+  botMovement, findBotSpawn, nearestBotTarget, randomBotName, randomBotStrategy,
+} from '../src/game/bots.ts'
 import { isShipPositionFree } from '../src/game/ship/collision/geometry.ts'
 import { hasTargetAhead } from '../src/game/weapons/combat.ts'
 
@@ -41,6 +43,28 @@ test('bot spawns fall back to a free position when random attempts are blocked',
   const position = findBotSpawn(ship, [], [chest], 120, () => 0.5)
   assert.ok(position)
   assert.ok(isShipPositionFree({ ...ship, ...position }, [], [chest], 120))
+})
+
+test('bot strategies are randomly assigned and killing targets prefer the nearest hostile', () => {
+  // Arrange
+  const killerShip = { x: 0, z: 0, fleetId: 'bot:0' }
+  const targets = [
+    { id: 'friend', x: 1, z: 0, fleetId: 'bot:0', health: 100 },
+    { id: 'far', x: 0, z: -20, health: 100 },
+    { id: 'near', x: 10, z: 0, health: 100 },
+  ]
+
+  // Act
+  const low = randomBotStrategy(() => 0.1)
+  const high = randomBotStrategy(() => 0.9)
+  const nearest = nearestBotTarget('bot:0', killerShip, targets)
+  const movement = botMovement(killerShip, [], [], 'killer', targets)
+
+  // Assert
+  assert.equal(low, 'collector')
+  assert.equal(high, 'killer')
+  assert.equal(nearest?.id, 'near')
+  assert.deepEqual(movement, { forward: 1, turn: 0, aimAngle: -Math.PI / 2 })
 })
 
 test('bots steer toward the nearest coin or chest and stop without targets', () => {

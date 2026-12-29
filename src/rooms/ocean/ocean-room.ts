@@ -1,5 +1,5 @@
 import { ErrorCode, Room, ServerError, type AuthContext, type Client } from '@colyseus/core'
-import { StateView, type Schema } from '@colyseus/schema'
+import { StateView } from '@colyseus/schema'
 import type { GameConfig } from '../../game-config.ts'
 import {
   clampShipPosition, getWindVelocity, readMovement, updateSpeed, type MotionCommand, type MovementInput,
@@ -9,27 +9,38 @@ import {
 } from '../../game/events/icebergs.ts'
 import { isShipPositionFree, type CircleObstacle } from '../../game/ship/collision/geometry.ts'
 import { moveShips } from '../../game/ship/collision/motion.ts'
-import { findFreePosition } from '../../game/ship/collision/position.ts'
 import { getShipStage } from '../../game/ship/stages.ts'
-import { botMovement, findBotSpawn, randomBotName } from '../../game/bots.ts'
+import { findFreePosition } from '../../game/ship/collision/position.ts'
+import { type BotStrategy } from '../../game/bots.ts'
+import { createOceanBotController } from './ocean-bot-controller.ts'
+import {
+  hasFullFleet as hasOceanFullFleet,
+  onFireDamage,
+  onLightningStrike,
+  onProjectileHit,
+  type OceanEventContext,
+} from './ocean-events.ts'
+import { broadcastNearby, broadcastNearbyAtPositions } from './ocean-nearby.ts'
+import { syncInterestMap } from './ocean-interest.ts'
+import { createOceanPlayer, worldCircles } from './ocean-player.ts'
 import { createFleetSystem, MAX_MINIONS } from '../../game/fleet/fleet.ts'
 import { createDiamondSystem } from '../../game/world-rewards/diamonds.ts'
 import { createCombat, hasTargetAhead, type ImpactPosition } from '../../game/weapons/combat.ts'
-import { CANNON } from '../../game/weapons/weapons.ts'
 import { createWeatherSystem, weatherZoneChanges } from '../../game/weather/weather.ts'
 import { createFireSystem } from '../../game/weather/fire.ts'
 import { createLightningSystem } from '../../game/weather/lightning.ts'
 import { createChestSystem } from '../../game/world-rewards/chests.ts'
 import {
-  collectGold, createGoldDrops, findGoldSpawn, getDeathGoldDropCount, grantGold, updateGoldDrops,
+  collectGold, grantGold, updateGoldDrops,
   type ScatteringCoin,
 } from '../../game/world-rewards/gold.ts'
 import { generateIslands } from '../../game/world-generation/islands.ts'
 import { clampPointToRoundedWorld } from '../../game/world-boundary.ts'
 import {
-  logPlayerConnected, logPlayerHit, logServerEmpty, logServerPlayerJoined, logWeatherChanged,
+  logPlayerConnected, logServerEmpty, logServerPlayerJoined, logWeatherChanged,
 } from '../../logging/game-events.ts'
-import { Chest, Diamond, GoldCoin, Iceberg, Island, IslandPoint, OceanState, Player, Projectile } from './state.ts'
+import { Chest, Diamond, Iceberg, Island, IslandPoint, OceanState, Player, Projectile } from './state.ts'
+import { dropGold, dropPlayerGold, replenishGold } from './ocean-rewards.ts'
 
 interface TimedInput {
   movement: MovementInput
@@ -43,33 +54,7 @@ interface ConnectionData {
 type OceanClient = Client<{ auth: ConnectionData }>
 
 export const SHIP_DESTROYED_CODE = 4004
-const INTEREST_ENTER_RADIUS = 120
-const INTEREST_LEAVE_RADIUS = 140
 const LEADERBOARD_INTERVAL_MS = 1000
-
-type InterestEntity = Schema & { x: number, z: number }
-
-function syncInterestMap<T extends InterestEntity>(
-  view: StateView,
-  entities: Iterable<[string, T]>,
-  x: number,
-  z: number,
-  alwaysVisibleId?: string,
-  alwaysVisible?: (entity: T) => boolean,
-): void {
-  for (const [id, entity] of entities) {
-    const visible = view.has(entity)
-    const radius = visible ? INTEREST_LEAVE_RADIUS : INTEREST_ENTER_RADIUS
-    const dx = entity.x - x
-    const dz = entity.z - z
-    const inRange = dx * dx + dz * dz <= radius * radius
-    if (id === alwaysVisibleId || alwaysVisible?.(entity) || inRange) {
-      if (!visible) view.add(entity)
-    } else if (visible) {
-      view.remove(entity)
-    }
-  }
-}
 
 export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, client: OceanClient }> {
   state = new OceanState()
@@ -79,9 +64,11 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
   private humanPlayers = new Set<string>()
   private bots = new Map<string, number>()
   private botNames = new Map<number, string>()
+  private botStrategies = new Map<string, BotStrategy>()
   private pendingBots = new Map<number, number>()
   private nextBotId = 0
   private nextBotSpawnAttempt = 0
+  private botController!: ReturnType<typeof createOceanBotController>
   private combat!: ReturnType<typeof createCombat>
   private fleet!: ReturnType<typeof createFleetSystem<InstanceType<typeof Player>>>
   private diamonds!: ReturnType<typeof createDiamondSystem<InstanceType<typeof Player>, InstanceType<typeof Diamond>>>
@@ -103,6 +90,22 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     this.gameConfig = gameConfig
     this.worldHalfSize = gameConfig.map.size / 2
     this.state.worldSize = gameConfig.map.size
+    this.botController = createOceanBotController({
+      state: this.state,
+      gameConfig,
+      worldHalfSize: this.worldHalfSize,
+      humanPlayers: this.humanPlayers,
+      bots: this.bots,
+      botNames: this.botNames,
+      botStrategies: this.botStrategies,
+      pendingBots: this.pendingBots,
+      nextBotId: () => this.nextBotId++,
+      nextBotSpawnAttempt: () => this.nextBotSpawnAttempt,
+      setNextBotSpawnAttempt: (value) => { this.nextBotSpawnAttempt = value },
+      movementSpeeds: this.movementSpeeds,
+      createPlayer: (name, randomSpawn) => createOceanPlayer(name, randomSpawn, this.state, this.gameConfig, this.worldHalfSize, this.islandCircles),
+    })
+    this.state.worldCornerRadiusPercent = gameConfig.map.cornerRadiusPercent
     this.state.fleetSettings.basicMinionPriceGold = gameConfig.ships.sailShip.basicMinionPriceGold
     this.state.fleetSettings.minionUpgradePriceDiamonds = gameConfig.ships.sailShip.minionUpgradePriceDiamonds
     this.state.fleetSettings.requiredGold = gameConfig.ships.sailShip.stages.at(-1)!.goldRequired
@@ -155,13 +158,11 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       worldHalfSize: this.worldHalfSize,
       cornerRadiusPercent: gameConfig.map.cornerRadiusPercent,
       chests: () => this.state.chests.values(),
-      obstacles: () => this.worldCircles(),
+      obstacles: () => worldCircles(this.state, this.islandCircles),
       onSpawn: (id) => { this.movementSpeeds.set(id, 0) },
       onTeleport: (id, ownerId, previous, position) => {
         this.movementSpeeds.set(id, 0)
-        this.broadcastNearbyAtPositions(
-          'ship_teleported', { targetId: id, ...position }, [previous, position], [ownerId], true,
-        )
+        broadcastNearbyAtPositions(this.clients, this.state.players, 'ship_teleported', { targetId: id, ...position }, [previous, position], [ownerId], true)
       },
     })
     this.combat = createCombat(
@@ -169,7 +170,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       (attackerId, targetId, remainingHealth, impact) => this.onProjectileHit(attackerId, targetId, remainingHealth, impact),
       this.worldHalfSize,
       this.state.chests, (id, impact) => {
-        this.broadcastNearby('projectile_hit', { targetType: 'chest', targetId: id, ...impact }, impact.x, impact.z)
+        broadcastNearby(this.clients, this.state.players, 'projectile_hit', { targetType: 'chest', targetId: id, ...impact }, impact.x, impact.z)
         this.chests.hit(id, performance.now())
       },
       gameConfig.ships.sailShip.stages,
@@ -183,7 +184,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       cornerRadiusPercent: gameConfig.map.cornerRadiusPercent,
       players: () => this.state.players,
       chests: () => this.state.chests.values(),
-      circles: () => this.worldCircles(),
+      circles: () => worldCircles(this.state, this.islandCircles),
       createDiamond: () => new Diamond(),
       isEligibleOwner: (ownerId) => this.hasFullFleet(ownerId),
     })
@@ -325,7 +326,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       const others = [...this.state.players.values()].filter((other) => other !== player)
       const position = findFreePosition(
         destination, others, this.state.chests.values(), this.worldHalfSize,
-        this.worldCircles(), gameConfig.map.cornerRadiusPercent,
+        worldCircles(this.state, this.islandCircles), gameConfig.map.cornerRadiusPercent,
       )
       if (!position) {
         client.send('debug_rejected', { reason: 'no_space' })
@@ -336,15 +337,12 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       player.z = position.z
       this.movementInputs.delete(client.sessionId)
       this.movementSpeeds.set(client.sessionId, 0)
-      this.broadcastNearbyAtPositions(
-        'ship_teleported', { targetId: client.sessionId, ...position },
-        [previousPosition, position], [client.sessionId], true,
-      )
+      broadcastNearbyAtPositions(this.clients, this.state.players, 'ship_teleported', { targetId: client.sessionId, ...position }, [previousPosition, position], [client.sessionId], true)
     })
     this.setFixedTimestep(({ dt }) => {
       const now = performance.now()
       this.weather.update(now)
-      this.spawnPendingBots(now)
+      this.botController.spawn(now)
       const inputs = new Map<string, MotionCommand>()
       const windVelocity = getWindVelocity(
         this.state.weather.windDirection, this.state.weather.windSpeedMS, this.gameConfig.ships.sailShip.windResponse,
@@ -358,7 +356,8 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       this.state.players.forEach((player, id) => {
         const input = this.movementInputs.get(id)
         const movement = player.minionLevel > 0 ? this.fleet.movement(id, now)
-          : this.bots.has(id) ? botMovement(player, botCoins, this.state.chests.values())
+          : this.bots.has(id)
+            ? this.botController.movement(id, player, botCoins, this.state.chests.values())
             : input && now - input.receivedAt < 1000 ? input.movement : { forward: 0, turn: 0 }
         const stage = getShipStage(player.gold, gameConfig.ships.sailShip.stages)
         const previousSpeed = this.movementSpeeds.get(id)
@@ -377,7 +376,8 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         })
       })
       moveShips(
-        this.state.players, this.state.chests.values(), inputs, dt, this.worldHalfSize, this.worldCircles(),
+        this.state.players, this.state.chests.values(), inputs, dt, this.worldHalfSize,
+        worldCircles(this.state, this.islandCircles),
         gameConfig.map.cornerRadiusPercent,
       )
       for (const [id, input] of inputs) this.movementSpeeds.set(id, input.speed)
@@ -428,7 +428,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       options.name.trim().length > 24) {
       throw new ServerError(ErrorCode.INVALID_PAYLOAD, 'Name must contain 1 to 24 characters')
     }
-    const player = this.createPlayer(options.name.trim())
+    const player = createOceanPlayer(options.name.trim(), false, this.state, this.gameConfig, this.worldHalfSize, this.islandCircles)
     if (!player) throw new ServerError(ErrorCode.APPLICATION_ERROR, 'No free space to spawn a ship')
     player.fleetId = client.sessionId
     this.movementSpeeds.set(client.sessionId, 0)
@@ -438,7 +438,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     if (firstHuman) logServerPlayerJoined(this.roomId)
     if (firstHuman && this.gameConfig.bots.enabled) {
       for (let slot = 1; slot <= this.gameConfig.bots.count; slot++) this.pendingBots.set(slot, 0)
-      this.spawnPendingBots(performance.now())
+      this.botController.spawn(performance.now())
     }
     client.view = new StateView()
     this.updateClientInterest(client, player)
@@ -449,49 +449,6 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     })
   }
 
-  private createPlayer(name: string, randomSpawn = false): InstanceType<typeof Player> | undefined {
-    const player = new Player()
-    player.name = name
-    player.fleetId = ''
-    player.minionLevel = 0
-    player.x = randomSpawn ? 0 : (Math.random() - 0.5) * 12
-    player.z = randomSpawn ? 0 : (Math.random() - 0.5) * 12
-    player.angle = 0
-    player.gold = 0
-    player.diamonds = 0
-    const stage = getShipStage(player.gold, this.gameConfig.ships.sailShip.stages)
-    player.stage = stage.index
-    player.scale = stage.scale
-    player.maxHealth = stage.maxHealth
-    player.health = stage.maxHealth
-    player.burning = false
-    player.frozen = false
-    player.weaponId = CANNON.id
-    const circles = this.worldCircles()
-    const position = randomSpawn
-      ? findBotSpawn(
-        player, this.state.players.values(), this.state.chests.values(), this.worldHalfSize, Math.random, circles,
-        this.gameConfig.map.cornerRadiusPercent,
-      )
-      : findFreePosition(
-        player, this.state.players.values(), this.state.chests.values(), this.worldHalfSize, circles,
-        this.gameConfig.map.cornerRadiusPercent,
-      )
-    if (!position) return undefined
-    player.x = position.x
-    player.z = position.z
-    return player
-  }
-
-  private worldCircles(excludeIceberg?: Pick<IcebergEntity, 'x' | 'z' | 'radius'>): CircleObstacle[] {
-    return [
-      ...this.islandCircles,
-      ...[...this.state.icebergs.values()]
-        .filter((iceberg) => iceberg !== excludeIceberg)
-        .map(({ x, z, radius }) => ({ x, z, radius })),
-    ]
-  }
-
   private onIcebergCollision(
     playerId: string, iceberg: IcebergEntity, normal: { x: number, z: number }, now: number,
   ): void {
@@ -500,7 +457,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
 
     const otherPlayers = [...this.state.players.values()].filter((other) => other !== player)
     const chests = [...this.state.chests.values()]
-    const otherCircles = this.worldCircles(iceberg)
+    const otherCircles = worldCircles(this.state, this.islandCircles, iceberg)
     const minimumSeparation = iceberg.radius + shipCollisionRadius(player.scale) + 0.25
     const distance = Math.max(0, minimumSeparation - Math.hypot(player.x - iceberg.x, player.z - iceberg.z))
     for (let extraDistance = 0; extraDistance <= 2; extraDistance += 0.5) {
@@ -560,62 +517,6 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     this.nextLeaderboardUpdate = now + LEADERBOARD_INTERVAL_MS
   }
 
-  private broadcastNearby<T>(
-    type: string,
-    message: T,
-    x: number,
-    z: number,
-    includedIds: readonly string[] = [],
-  ): void {
-    this.broadcastNearbyAtPositions(type, message, [{ x, z }], includedIds)
-  }
-
-  private broadcastNearbyAtPositions<T>(
-    type: string,
-    message: T,
-    positions: readonly { x: number, z: number }[],
-    includedIds: readonly string[] = [],
-    afterNextPatch = false,
-  ): void {
-    const included = new Set(includedIds)
-    for (const client of this.clients) {
-      const player = this.state.players.get(client.sessionId)
-      if (!player) continue
-      const nearby = positions.some(({ x, z }) => {
-        const dx = player.x - x
-        const dz = player.z - z
-        return dx * dx + dz * dz <= INTEREST_LEAVE_RADIUS ** 2
-      })
-      if (included.has(client.sessionId) || nearby) {
-        client.send(type, message, { afterNextPatch })
-      }
-    }
-  }
-
-  private spawnPendingBots(now: number): void {
-    if (this.humanPlayers.size === 0 || now < this.nextBotSpawnAttempt) return
-    for (const [slot, deadline] of this.pendingBots) {
-      if (now < deadline) continue
-      const name = this.botNames.get(slot) ?? randomBotName(this.gameConfig.bots.botNames)
-      const player = this.createPlayer(name, true)
-      if (!player) {
-        console.error('Unable to find a bot spawn location; retrying in one second')
-        this.nextBotSpawnAttempt = now + 1000
-        return
-      }
-      let id: string
-      do {
-        id = `bot:${this.nextBotId++}`
-      } while (this.state.players.has(id))
-      player.fleetId = id
-      this.movementSpeeds.set(id, 0)
-      this.state.players.set(id, player)
-      this.bots.set(id, slot)
-      this.botNames.set(slot, name)
-      this.pendingBots.delete(slot)
-    }
-  }
-
   private removeHuman(sessionId: string): void {
     this.humanPlayers.delete(sessionId)
     if (this.humanPlayers.size !== 0) return
@@ -623,8 +524,9 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     for (const id of this.bots.keys()) this.removePlayer(id)
     this.bots.clear()
     this.botNames.clear()
+    this.botStrategies.clear()
     this.pendingBots.clear()
-    this.nextBotSpawnAttempt = 0
+    this.botController.removeAll()
   }
 
   onLeave(client: OceanClient): void {
@@ -647,132 +549,72 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     this.state.players.delete(sessionId)
   }
 
-  private onProjectileHit(attackerId: string, targetId: string, remainingHealth: number, impact: ImpactPosition): void {
-    const attacker = this.state.players.get(attackerId)
-    const target = this.state.players.get(targetId)
-    if (!attacker || !target) throw new Error('Projectile hit references a missing player')
-    logPlayerHit({
+  private eventContext(): OceanEventContext {
+    return {
+      state: this.state,
       roomId: this.roomId,
-      attacker: { sessionId: attackerId, name: attacker.name },
-      target: { sessionId: targetId, name: target.name },
-      remainingHealth,
-    })
-    this.broadcastNearby('projectile_hit', {
-      targetType: 'ship', targetId, ...impact,
-      destruction: remainingHealth === 0 ? (Math.random() < 0.5 ? 'sinking' : 'explosion') : null,
-      ship: {
-        x: target.x, z: target.z, angle: target.angle, scale: target.scale, stage: target.stage,
-      },
-    }, impact.x, impact.z, [attackerId, targetId, attacker.fleetId, target.fleetId])
-    if (remainingHealth !== 0) return
-    this.destroyPlayer(targetId)
+      gameConfig: this.gameConfig,
+      worldHalfSize: this.worldHalfSize,
+      humanPlayers: this.humanPlayers,
+      bots: this.bots,
+      botController: this.botController,
+      pendingBots: this.pendingBots,
+      fleet: this.fleet,
+      fire: this.fire,
+      removePlayer: (id) => this.removePlayer(id),
+      removeHuman: (id) => this.removeHuman(id),
+      dropPlayerGold: (player) => this.dropPlayerGold(player),
+      addGoldDrop: (x, z) => this.dropGold(x, z),
+      clients: this.clients,
+      shipDestroyedCode: SHIP_DESTROYED_CODE,
+    }
+  }
+
+  private onProjectileHit(attackerId: string, targetId: string, remainingHealth: number, impact: ImpactPosition): void {
+    onProjectileHit(this.eventContext(), attackerId, targetId, remainingHealth, impact)
   }
 
   private onFireDamage(targetId: string, remainingHealth: number): void {
-    const target = this.state.players.get(targetId)
-    if (!target) throw new Error('Fire damage references a missing player')
-    if (remainingHealth !== 0) return
-    this.broadcastNearby('ship_destroyed', {
-      targetId,
-      destruction: Math.random() < 0.5 ? 'sinking' : 'explosion',
-      ship: { x: target.x, z: target.z, angle: target.angle, scale: target.scale, stage: target.stage },
-    }, target.x, target.z, [targetId, target.fleetId])
-    this.destroyPlayer(targetId)
+    onFireDamage(this.eventContext(), targetId, remainingHealth)
   }
 
   private onLightningStrike(strike: { x: number, z: number, targetId: string | null }, now: number): void {
-    if (strike.targetId !== null) this.fire.ignite(strike.targetId, now)
-    const fleetId = strike.targetId === null ? undefined : this.state.players.get(strike.targetId)?.fleetId
-    this.broadcastNearby(
-      'lightning_strike', strike, strike.x, strike.z,
-      strike.targetId === null ? [] : [strike.targetId, ...(fleetId ? [fleetId] : [])],
-    )
-  }
-
-  private destroyPlayer(targetId: string): void {
-    const target = this.state.players.get(targetId)
-    if (!target) throw new Error(`Destroyed player is missing: ${targetId}`)
-    this.dropPlayerGold(target)
-    if (target.minionLevel > 0) {
-      this.removePlayer(targetId)
-      return
-    }
-    const botSlot = this.bots.get(targetId)
-    if (botSlot !== undefined) {
-      this.removePlayer(targetId)
-      this.bots.delete(targetId)
-      if (this.humanPlayers.size > 0) {
-        this.pendingBots.set(botSlot, performance.now() + this.gameConfig.bots.respawnSeconds * 1000)
-      }
-      return
-    }
-    const client = this.clients.get(targetId)
-    this.removePlayer(targetId)
-    this.removeHuman(targetId)
-    if (!client) {
-      console.error(`Unable to disconnect destroyed player: ${targetId}`)
-      return
-    }
-    client.send('game_over', { reason: 'ship_destroyed' })
-    client.leave(SHIP_DESTROYED_CODE, 'ship_destroyed')
+    onLightningStrike(this.eventContext(), strike, now)
   }
 
   private hasFullFleet(ownerId: string): boolean {
-    const owner = this.state.players.get(ownerId)
-    if (!owner || owner.health <= 0 || owner.minionLevel > 0) return false
-    if (owner.stage !== this.gameConfig.ships.sailShip.stages.length - 1) return false
-    const members = [...this.state.players.values()].filter((ship) =>
-      ship.minionLevel > 0 && ship.health > 0 && ship.fleetId === ownerId,
+    return hasOceanFullFleet(
+      this.state,
+      ownerId,
+      MAX_MINIONS,
+      this.gameConfig.ships.sailShip.stages.length - 1,
     )
-    return members.length === MAX_MINIONS
+  }
+
+  private rewardContext() {
+    return {
+      state: this.state,
+      gameConfig: this.gameConfig,
+      worldHalfSize: this.worldHalfSize,
+      islandCircles: this.islandCircles,
+      regularCoins: this.regularCoins,
+      scatteringCoins: this.scatteringCoins,
+      takeNextCoinId: () => this.nextCoinId++,
+      nextGoldSpawnAttempt: () => this.nextGoldSpawnAttempt,
+      setNextGoldSpawnAttempt: (value: number) => { this.nextGoldSpawnAttempt = value },
+    }
   }
 
   private replenishGold(now: number): void {
-    if (now < this.nextGoldSpawnAttempt) return
-    while (this.regularCoins.size < this.gameConfig.worldRewards.goldCount) {
-      const position = findGoldSpawn(
-        this.state.players.values(), this.worldHalfSize, Math.random, this.islandCircles,
-        this.gameConfig.map.cornerRadiusPercent,
-      )
-      if (!position) {
-        console.error('Unable to find a gold spawn location; retrying in one second')
-        this.nextGoldSpawnAttempt = now + 1000
-        return
-      }
-      const coin = new GoldCoin()
-      coin.x = position.x
-      coin.z = position.z
-      const id = String(this.nextCoinId++)
-      this.state.coins.set(id, coin)
-      this.regularCoins.add(id)
-    }
+    replenishGold(this.rewardContext(), now)
   }
 
   private dropGold(x: number, z: number): void {
-    const { rewardMin, rewardMax } = this.gameConfig.chests
-    this.addScatteringCoins(createGoldDrops(
-      x, z, this.worldHalfSize, rewardMin, rewardMax, Math.random, this.islandCircles,
-      this.gameConfig.map.cornerRadiusPercent,
-    ))
+    dropGold(this.rewardContext(), x, z)
   }
 
   private dropPlayerGold(player: InstanceType<typeof Player>): void {
-    const count = getDeathGoldDropCount(player.gold)
-    player.gold = Math.max(0, player.gold - count)
-    this.addScatteringCoins(createGoldDrops(
-      player.x, player.z, this.worldHalfSize, count, count, Math.random, this.islandCircles,
-      this.gameConfig.map.cornerRadiusPercent,
-    ))
+    dropPlayerGold(this.rewardContext(), player)
   }
 
-  private addScatteringCoins(drops: readonly ScatteringCoin[]): void {
-    for (const drop of drops) {
-      const coin = new GoldCoin()
-      coin.x = drop.startX
-      coin.z = drop.startZ
-      const id = String(this.nextCoinId++)
-      this.state.coins.set(id, coin)
-      this.scatteringCoins.set(id, drop)
-    }
-  }
 }

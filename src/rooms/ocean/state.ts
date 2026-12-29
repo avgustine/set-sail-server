@@ -103,4 +103,5 @@ export const OceanState = schema({
   chests: t.map(Chest).view(),
   projectiles: t.map(Projectile).view(),
   icebergs: t.map(Iceberg).view(),
+  worldCornerRadiusPercent: t.number(),
 })

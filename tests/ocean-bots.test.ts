@@ -65,6 +65,7 @@ test('bots share the room, respawn after the configured delay and disappear with
   const botIds = [...serverRoom.state.players.keys()].filter((id) => id !== first.sessionId)
   assert.equal(botIds.length, 2)
   const botId = botIds[0]!
+  serverRoom['botStrategies'].set(botId, 'collector')
   const bot = serverRoom.state.players.get(botId)!
   const otherBot = serverRoom.state.players.get(botIds[1]!)!
   const human = serverRoom.state.players.get(first.sessionId)!
@@ -117,6 +118,7 @@ test('bots share the room, respawn after the configured delay and disappear with
   const respawnId = [...serverRoom.state.players.keys()].find((id) =>
     id !== first.sessionId && id !== botIds[1])
   assert.ok(respawnId && respawnId !== botId)
+  serverRoom['botStrategies'].set(respawnId, 'collector')
   assert.ok(destroyedAt > 0 && respawnedAt - destroyedAt >= 800)
   assert.equal(serverRoom.state.players.get(respawnId)?.name, bot.name)
   const second = await client.joinOrCreate('ocean', { name: 'Second' })
@@ -162,8 +164,11 @@ test('bots collect coins and shoot ships and chests using the authoritative simu
   const serverRoom = matchMaker.getLocalRoomById(room.roomId)
   assert.ok(serverRoom instanceof OceanRoom)
   const human = serverRoom.state.players.get(room.sessionId)!
-  const bot = [...serverRoom.state.players].find(([id]) => id !== room.sessionId)?.[1]
-  assert.ok(bot)
+  const botEntry = [...serverRoom.state.players].find(([id]) => id !== room.sessionId)
+  assert.ok(botEntry)
+  const [botId, bot] = botEntry
+  const botStrategies = (serverRoom as OceanRoom & { botStrategies: Map<string, 'collector' | 'killer'> }).botStrategies
+  botStrategies.set(botId, 'collector')
   bot.x = bot.z = 0
   bot.angle = 0
   human.x = 0
@@ -176,6 +181,7 @@ test('bots collect coins and shoot ships and chests using the authoritative simu
   human.x = human.z = 80
   await waitFor(() => bot.gold === 1 && !serverRoom.state.coins.has('test'), 'bot collecting a coin')
 
+  botStrategies.set(botId, 'collector')
   const chest = new Chest()
   chest.x = bot.x
   chest.z = bot.z - 20
