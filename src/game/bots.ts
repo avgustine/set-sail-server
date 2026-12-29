@@ -73,7 +73,25 @@ export function botMovement(
   ship: Position, coins: Iterable<Position>, chests: Iterable<Position>,
   strategy: BotStrategy = 'collector',
   players: Iterable<BotTarget> = [],
+  rumBottles: Iterable<Position> = [],
 ): MovementInput {
+  let nearestBottle: Position | undefined
+  let nearestBottleDistance = Infinity
+  for (const bottle of rumBottles) {
+    const distance = (bottle.x - ship.x) ** 2 + (bottle.z - ship.z) ** 2
+    if (distance < nearestBottleDistance) {
+      nearestBottle = bottle
+      nearestBottleDistance = distance
+    }
+  }
+  if (nearestBottle) {
+    if (nearestBottleDistance === 0) return { forward: 0, turn: 0 }
+    return {
+      forward: 1,
+      turn: 0,
+      aimAngle: Math.atan2(ship.x - nearestBottle.x, ship.z - nearestBottle.z),
+    }
+  }
   if (strategy === 'killer') {
     const target = nearestBotTarget('', ship, players)
     if (!target || ((target.x - ship.x) ** 2 + (target.z - ship.z) ** 2) === 0) {

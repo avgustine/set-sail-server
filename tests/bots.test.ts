@@ -76,6 +76,15 @@ test('bots steer toward the nearest coin or chest and stop without targets', () 
   assert.deepEqual(botMovement(ship, [], []), { forward: 0, turn: 0 })
 })
 
+test('an injured bot prioritizes a rum bottle over enemy and loot targets', () => {
+  const ship = { x: 0, z: 0 }
+  const enemies = [{ id: 'enemy', x: 0, z: -10, health: 100 }]
+  assert.deepEqual(
+    botMovement(ship, [{ x: 0, z: 10 }], [], 'killer', enemies, [{ x: 5, z: 0 }]),
+    { forward: 1, turn: 0, aimAngle: -Math.PI / 2 },
+  )
+})
+
 test('bots fire only at live ships or chests in front and within projectile range', () => {
   const bot = { x: 0, z: 0, angle: 0, health: 100, gold: 0, scale: 1, weaponId: 'cannon' }
   const other = { ...bot, z: -20 }

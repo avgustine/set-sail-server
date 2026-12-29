@@ -109,12 +109,17 @@ export function createCombat(
   const projectileData = new Map<string, ProjectileData>()
   let nextProjectileId = 0
 
-  function fire(ownerId: string, now: number): 'fired' | 'cooldown' | 'unavailable' {
+  function fire(ownerId: string, now: number, fireRatePerSecond?: number): 'fired' | 'cooldown' | 'unavailable' {
     const player = players.get(ownerId)
     if (!player || player.health <= 0) return 'unavailable'
     const weapon = getWeapon(player.weaponId)
     const lastShot = lastShots.get(ownerId)
-    if (lastShot !== undefined && now - lastShot < weapon.cooldownMs) return 'cooldown'
+    if (fireRatePerSecond !== undefined &&
+        (!Number.isFinite(fireRatePerSecond) || fireRatePerSecond <= 0)) {
+      throw new RangeError('fireRatePerSecond must be a positive finite number')
+    }
+    const cooldownMs = Math.max(weapon.cooldownMs, fireRatePerSecond ? 1000 / fireRatePerSecond : 0)
+    if (lastShot !== undefined && now - lastShot < cooldownMs) return 'cooldown'
 
     const stage = getShipStage(player.gold, stages)
     const minionStage = player.minionLevel ? stages[player.minionLevel - 1] : undefined

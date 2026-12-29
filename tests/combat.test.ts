@@ -59,6 +59,14 @@ test('cannon fires from the authoritative position with its own cooldown', () =>
   assert.equal(projectiles.size, 3)
 })
 
+test('bot fire rate limits shots to the configured number per second', () => {
+  const { players, combat } = setup()
+  players.set('bot', player())
+  assert.equal(combat.fire('bot', 0, 0.5), 'fired')
+  assert.equal(combat.fire('bot', 1999, 0.5), 'cooldown')
+  assert.equal(combat.fire('bot', 2000, 0.5), 'fired')
+})
+
 test('a projectile hits the nearest chest or player, never both', () => {
   for (const [chestZ, targetZ, expectedChestHits, expectedHealth] of [
     [-6, -12, ['chest'], 100],

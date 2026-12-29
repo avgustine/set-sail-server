@@ -23,8 +23,9 @@ test('fleet debug actions create basic and fully upgraded fleets', async (t) => 
   const server = createGameServer({
     ...config,
     map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    worldRewards: { ...config.worldRewards, goldCount: 0 },
-    chests: { ...config.chests, count: 0 },
+    worldRewards: {
+      ...config.worldRewards, goldCount: 0, chests: { ...config.worldRewards.chests, count: 0 },
+    },
     bots: { ...config.bots, enabled: false, count: 0 },
   }, true)
   await listenGameServer(server, 0, '127.0.0.1')

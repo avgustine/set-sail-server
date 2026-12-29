@@ -11,7 +11,7 @@ import { isShipPositionFree, type CircleObstacle } from '../../game/ship/collisi
 import { moveShips } from '../../game/ship/collision/motion.ts'
 import { getShipStage } from '../../game/ship/stages.ts'
 import { findFreePosition } from '../../game/ship/collision/position.ts'
-import { type BotStrategy } from '../../game/bots.ts'
+import { botMovement, type BotStrategy } from '../../game/bots.ts'
 import { createOceanBotController } from './ocean-bot-controller.ts'
 import {
   hasFullFleet as hasOceanFullFleet,
@@ -25,6 +25,7 @@ import { syncInterestMap } from './ocean-interest.ts'
 import { createOceanPlayer, worldCircles } from './ocean-player.ts'
 import { createFleetSystem, MAX_MINIONS } from '../../game/fleet/fleet.ts'
 import { createDiamondSystem } from '../../game/world-rewards/diamonds.ts'
+import { createRumBottleSystem } from '../../game/world-rewards/rum-bottles.ts'
 import { createCombat, hasTargetAhead, type ImpactPosition } from '../../game/weapons/combat.ts'
 import { createWeatherSystem, weatherZoneChanges } from '../../game/weather/weather.ts'
 import { createFireSystem } from '../../game/weather/fire.ts'
@@ -39,7 +40,9 @@ import { clampPointToRoundedWorld } from '../../game/world-boundary.ts'
 import {
   logPlayerConnected, logServerEmpty, logServerPlayerJoined, logWeatherChanged,
 } from '../../logging/game-events.ts'
-import { Chest, Diamond, Iceberg, Island, IslandPoint, OceanState, Player, Projectile } from './state.ts'
+import {
+  Chest, Diamond, Iceberg, Island, IslandPoint, OceanState, Player, Projectile, RumBottle,
+} from './state.ts'
 import { dropGold, dropPlayerGold, replenishGold } from './ocean-rewards.ts'
 
 interface TimedInput {
@@ -72,6 +75,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
   private combat!: ReturnType<typeof createCombat>
   private fleet!: ReturnType<typeof createFleetSystem<InstanceType<typeof Player>>>
   private diamonds!: ReturnType<typeof createDiamondSystem<InstanceType<typeof Player>, InstanceType<typeof Diamond>>>
+  private rumBottles!: ReturnType<typeof createRumBottleSystem<InstanceType<typeof Player>, InstanceType<typeof RumBottle>>>
   private chests!: ReturnType<typeof createChestSystem>
   private icebergs!: ReturnType<typeof createIcebergSystem>
   private weather!: ReturnType<typeof createWeatherSystem>
@@ -145,8 +149,8 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       this.state.players, this.state.weather, this.worldHalfSize, (strike, now) => this.onLightningStrike(strike, now),
     )
     this.chests = createChestSystem(
-      this.state.chests, () => this.state.players.values(), gameConfig.chests.count,
-      gameConfig.chests.respawnSeconds, this.worldHalfSize, () => new Chest(),
+      this.state.chests, () => this.state.players.values(), gameConfig.worldRewards.chests.count,
+      gameConfig.worldRewards.chests.respawnSeconds, this.worldHalfSize, () => new Chest(),
       (x, z) => this.dropGold(x, z), Math.random, this.islandCircles, gameConfig.map.cornerRadiusPercent,
     )
     this.fleet = createFleetSystem({
@@ -188,7 +192,20 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       createDiamond: () => new Diamond(),
       isEligibleOwner: (ownerId) => this.hasFullFleet(ownerId),
     })
+    this.rumBottles = createRumBottleSystem({
+      bottles: this.state.rumBottles,
+      count: gameConfig.worldRewards.rumBottlesCounts,
+      restoreHP: gameConfig.worldRewards.rumBottleRestoreHP,
+      respawnAfterSeconds: gameConfig.worldRewards.rumBottleRespawnAfterSeconds,
+      worldHalfSize: this.worldHalfSize,
+      cornerRadiusPercent: gameConfig.map.cornerRadiusPercent,
+      players: () => this.state.players,
+      chests: () => this.state.chests.values(),
+      circles: () => worldCircles(this.state, this.islandCircles),
+      createBottle: () => new RumBottle(),
+    })
     this.chests.update(performance.now())
+    this.rumBottles.update(performance.now())
     this.replenishGold(performance.now())
     this.onMessage<unknown>('move', (client, value) => {
       const player = this.state.players.get(client.sessionId)
@@ -353,11 +370,15 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       const botCoins = this.bots.size > 0
         ? [...this.state.coins].filter(([id]) => !this.scatteringCoins.has(id)).map(([, coin]) => coin)
         : []
+      const rumBottleTargets = [...this.state.rumBottles.values()]
       this.state.players.forEach((player, id) => {
         const input = this.movementInputs.get(id)
-        const movement = player.minionLevel > 0 ? this.fleet.movement(id, now)
+        const minionRumMovement = player.minionLevel > 0 && player.health < player.maxHealth && rumBottleTargets.length > 0
+          ? botMovement(player, [], [], 'collector', [], rumBottleTargets)
+          : undefined
+        const movement = player.minionLevel > 0 ? minionRumMovement ?? this.fleet.movement(id, now)
           : this.bots.has(id)
-            ? this.botController.movement(id, player, botCoins, this.state.chests.values())
+            ? this.botController.movement(id, player, botCoins, this.state.chests.values(), rumBottleTargets)
             : input && now - input.receivedAt < 1000 ? input.movement : { forward: 0, turn: 0 }
         const stage = getShipStage(player.gold, gameConfig.ships.sailShip.stages)
         const previousSpeed = this.movementSpeeds.get(id)
@@ -380,12 +401,14 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         worldCircles(this.state, this.islandCircles),
         gameConfig.map.cornerRadiusPercent,
       )
+      this.rumBottles.update(now)
+      this.rumBottles.collect(now)
       for (const [id, input] of inputs) this.movementSpeeds.set(id, input.speed)
       for (const id of this.bots.keys()) {
         const bot = this.state.players.get(id)
         if (!bot) throw new Error(`Missing bot: ${id}`)
         if (hasTargetAhead(id, bot, this.state.players, this.state.chests.values(), this.islandCircles)) {
-          this.combat.fire(id, now)
+          this.combat.fire(id, now, gameConfig.bots.fireRatePerSecond)
         }
       }
       this.combat.update(dt)
@@ -501,6 +524,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       (ship) => ship.minionLevel > 0 && ship.fleetId === client.sessionId)
     syncInterestMap(view, this.state.coins, player.x, player.z)
     syncInterestMap(view, this.state.chests, player.x, player.z)
+    syncInterestMap(view, this.state.rumBottles, player.x, player.z)
     syncInterestMap(view, this.state.projectiles, player.x, player.z)
     syncInterestMap(view, this.state.icebergs, player.x, player.z)
     syncInterestMap(view, this.state.diamonds, player.x, player.z, undefined,

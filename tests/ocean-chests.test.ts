@@ -20,9 +20,11 @@ test('clients share chest hits, drops and delayed respawn', { timeout: 20000 }, 
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config, map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    worldRewards: { ...config.worldRewards, goldCount: 2 },
+    worldRewards: {
+      ...config.worldRewards, goldCount: 2,
+      chests: { ...config.worldRewards.chests, count: 1, respawnSeconds: 2, rewardMin: 3, rewardMax: 3 },
+    },
     weather: { ...config.weather, wind: { ...config.weather.wind, chance: 0 } },
-    chests: { count: 1, respawnSeconds: 2, rewardMin: 3, rewardMax: 3 },
   })
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()

@@ -7,6 +7,7 @@ import { shipCollisionRadius } from '../src/game/events/icebergs.ts'
 import { loadGameConfig } from '../src/game-config.ts'
 import { isShipPositionFree } from '../src/game/ship/collision/geometry.ts'
 import { OceanRoom } from '../src/rooms/ocean/ocean-room.ts'
+import { worldCircles } from '../src/rooms/ocean/ocean-player.ts'
 import { Chest } from '../src/rooms/ocean/state.ts'
 import { createGameServer, listenGameServer } from '../src/server.ts'
 
@@ -24,11 +25,13 @@ for (const debug of [false, true]) {
     t.mock.method(console, 'info', () => {})
     const config = loadGameConfig(undefined, null)
     const server = createGameServer({
-      ...config, worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
+      ...config, worldRewards: {
+        ...config.worldRewards, goldCount: 0, chests: { ...config.worldRewards.chests, count: 0 },
+      }, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
       events: {
         hurricane: { ...config.events.hurricane, count: 0 },
         iceberg: { ...config.events.iceberg, count: 0 },
-      }, chests: { ...config.chests, count: 0 },
+      },
     }, debug)
     await listenGameServer(server, 0, '127.0.0.1')
     const address = server.transport.server?.address()
@@ -112,8 +115,9 @@ test('debug wind switches between calm and maximum configured wind for all clien
   const wind = { ...config.weather.wind, chance: 0 }
   wind.strategy = ['sw', 'ne']
   const server = createGameServer({
-    ...config, worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { ...config.weather, wind, sunny: { chance: 1 } },
-    chests: { ...config.chests, count: 0 },
+    ...config, worldRewards: {
+      ...config.worldRewards, goldCount: 0, chests: { ...config.worldRewards.chests, count: 0 },
+    }, weather: { ...config.weather, wind, sunny: { chance: 1 } },
   }, true)
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()
@@ -148,12 +152,14 @@ test('debug hurricane follows the requester, is shared and can be replaced', asy
   t.mock.method(console, 'info', () => {})
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
-    ...config, worldRewards: { ...config.worldRewards, goldCount: 0 },
+    ...config, worldRewards: {
+      ...config.worldRewards, goldCount: 0, chests: { ...config.worldRewards.chests, count: 0 },
+    },
     weather: { wind: { ...config.weather.wind, chance: 0 }, rain: { chance: 1 } },
     events: {
       hurricane: { count: 2, rarity: 1, categoryUpTo: 5 },
       iceberg: { ...config.events.iceberg, count: 0 },
-    }, chests: { ...config.chests, count: 0 },
+    },
   }, true)
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()
@@ -259,9 +265,10 @@ test('debug teleport moves only the requesting ship safely and synchronizes all 
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config, map: { ...config.map, size: 240, islandsCount: 0, landCoverage: 0 },
-    worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
+    worldRewards: {
+      ...config.worldRewards, goldCount: 0, chests: { ...config.worldRewards.chests, count: 0 },
+    }, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
     ships: { ...config.ships, sailShip: { ...config.ships.sailShip, windResponse: 0 } },
-    chests: { ...config.chests, count: 0 },
   }, true)
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()
@@ -320,6 +327,6 @@ test('debug teleport moves only the requesting ship safely and synchronizes all 
   target.send('debug_teleport', { direction: 'south' })
   await waitFor(() => events.length === 5 && seen.length === 5, 'teleport around chest')
   assert.notDeepEqual([ship.x, ship.z], [0, limit])
-  assert.ok(isShipPositionFree(ship, [other], [chest], room.state.worldSize / 2, room['worldCircles']()))
+  assert.ok(isShipPositionFree(ship, [other], [chest], room.state.worldSize / 2, worldCircles(room.state, [])))
   assert.ok(ship.z > limit - 10)
 })

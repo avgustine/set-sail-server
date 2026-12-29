@@ -47,7 +47,13 @@ export function createOceanBotController(context: BotRoomContext) {
     }
   }
 
-  function movement(id: string, player: InstanceType<typeof Player>, coins: readonly Position[], chests: Iterable<Position>): MovementInput {
+  function movement(
+    id: string,
+    player: InstanceType<typeof Player>,
+    coins: readonly Position[],
+    chests: Iterable<Position>,
+    rumBottles: Iterable<Position>,
+  ): MovementInput {
     if (!context.bots.has(id)) return { forward: 0, turn: 0 }
     const botTargets: BotTarget[] = [...context.state.players].map(([targetId, target]) => ({
       id: targetId,
@@ -62,6 +68,7 @@ export function createOceanBotController(context: BotRoomContext) {
       chests,
       context.botStrategies.get(id) ?? 'collector',
       botTargets,
+      player.health < player.maxHealth ? rumBottles : [],
     )
   }
 

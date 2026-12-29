@@ -5,7 +5,7 @@ import { matchMaker } from '@colyseus/core'
 import { Client } from '@colyseus/sdk'
 import { loadGameConfig } from '../src/game-config.ts'
 import { OceanRoom } from '../src/rooms/ocean/ocean-room.ts'
-import { Chest, GoldCoin, Player } from '../src/rooms/ocean/state.ts'
+import { Chest, GoldCoin, Player, RumBottle } from '../src/rooms/ocean/state.ts'
 import { createGameServer, listenGameServer } from '../src/server.ts'
 
 async function waitFor(predicate: () => boolean, description: string): Promise<void> {
@@ -21,8 +21,11 @@ test('disabled bots do not spawn even when a count is configured', async (t) => 
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config, map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { wind: config.weather.wind, sunny: { chance: 1 } },
-    chests: { ...config.chests, count: 0 },
+    worldRewards: {
+      ...config.worldRewards, goldCount: 0, rumBottlesCounts: 0,
+      chests: { ...config.worldRewards.chests, count: 0 },
+    },
+    weather: { wind: config.weather.wind, sunny: { chance: 1 } },
     bots: { ...config.bots, enabled: false, count: 2, respawnSeconds: 0 },
   })
   await listenGameServer(server, 0, '127.0.0.1')
@@ -43,8 +46,11 @@ test('bots share the room, respawn after the configured delay and disappear with
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config, map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
-    chests: { ...config.chests, count: 0 },
+    worldRewards: {
+      ...config.worldRewards, goldCount: 0, rumBottlesCounts: 0,
+      chests: { ...config.worldRewards.chests, count: 0 },
+    },
+    weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
     bots: { ...config.bots, enabled: true, count: 2, respawnSeconds: 0.8, botNames: ['Ares'] },
   })
   await listenGameServer(server, 0, '127.0.0.1')
@@ -148,9 +154,12 @@ test('bots collect coins and shoot ships and chests using the authoritative simu
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config, map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
-    chests: { ...config.chests, count: 0 },
-    bots: { ...config.bots, enabled: true, count: 1, respawnSeconds: 1 },
+    worldRewards: {
+      ...config.worldRewards, goldCount: 0, rumBottlesCounts: 0,
+      chests: { ...config.worldRewards.chests, count: 0 },
+    },
+    weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
+    bots: { ...config.bots, enabled: true, count: 1, respawnSeconds: 1, fireRatePerSecond: 10 },
   })
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()
@@ -188,14 +197,25 @@ test('bots collect coins and shoot ships and chests using the authoritative simu
   chest.hits = 0
   serverRoom.state.chests.set('test', chest)
   await waitFor(() => !serverRoom.state.chests.has('test'), 'bot destroying a chest')
+
+  human.x = human.z = 80
+  bot.x = bot.z = 0
+  bot.angle = 0
+  bot.health = bot.maxHealth - 25
+  const rumBottle = new RumBottle()
+  rumBottle.x = 0
+  rumBottle.z = -20
+  serverRoom.state.rumBottles.set('test', rumBottle)
+  await waitFor(() => bot.health === bot.maxHealth && !serverRoom.state.rumBottles.has('test'),
+    'bot collecting a rum bottle and healing itself')
 })
 
 test('bots shoot other bots and are removed when the last human is destroyed', async (t) => {
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config, map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
-    chests: { ...config.chests, count: 0 },
+    worldRewards: { ...config.worldRewards, goldCount: 0, chests: { ...config.worldRewards.chests, count: 0 } },
+    weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
     bots: { ...config.bots, enabled: true, count: 2, respawnSeconds: 1 },
   })
   await listenGameServer(server, 0, '127.0.0.1')

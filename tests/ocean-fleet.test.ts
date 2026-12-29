@@ -25,8 +25,9 @@ test('fleet hiring is server-authoritative, visible and removed with its owner',
   const server = createGameServer({
     ...config,
     map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-      worldRewards: { ...config.worldRewards, goldCount: 0 },
-    chests: { ...config.chests, count: 0 },
+      worldRewards: {
+        ...config.worldRewards, goldCount: 0, chests: { ...config.worldRewards.chests, count: 0 },
+      },
     bots: { ...config.bots, enabled: false, count: 0 },
     weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
   })
@@ -116,8 +117,9 @@ test('fleet volleys, gold collection and fire damage use authoritative room rule
   const server = createGameServer({
     ...config,
     map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-      worldRewards: { ...config.worldRewards, goldCount: 0 },
-    chests: { ...config.chests, count: 0 },
+      worldRewards: {
+        ...config.worldRewards, goldCount: 0, chests: { ...config.worldRewards.chests, count: 0 },
+      },
     bots: { ...config.bots, enabled: false, count: 0 },
     weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
   })
@@ -220,8 +222,9 @@ test('destroying the owner removes the fleet without dropping extra minion gold'
   const server = createGameServer({
     ...config,
     map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-      worldRewards: { ...config.worldRewards, goldCount: 0 },
-    chests: { ...config.chests, count: 0 },
+      worldRewards: {
+        ...config.worldRewards, goldCount: 0, chests: { ...config.worldRewards.chests, count: 0 },
+      },
     bots: { ...config.bots, enabled: false, count: 0 },
     weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
   })
@@ -272,9 +275,10 @@ test('configured minion price is synchronized and charged by the server', async 
   const server = createGameServer({
     ...config,
     map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-      worldRewards: { ...config.worldRewards, goldCount: 0 },
+      worldRewards: {
+        ...config.worldRewards, goldCount: 0, chests: { ...config.worldRewards.chests, count: 0 },
+      },
       ships: { ...config.ships, sailShip: { ...config.ships.sailShip, basicMinionPriceGold: 25 } },
-    chests: { ...config.chests, count: 0 },
     bots: { ...config.bots, enabled: false, count: 0 },
     weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
   })
@@ -319,8 +323,9 @@ test('fleet upgrades sync the class level cap and level minions in hire order', 
     const server = createGameServer({
         ...config,
         map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-        worldRewards: { ...config.worldRewards, goldCount: 0 },
-        chests: { ...config.chests, count: 0 },
+        worldRewards: {
+            ...config.worldRewards, goldCount: 0, chests: { ...config.worldRewards.chests, count: 0 },
+        },
         bots: { ...config.bots, enabled: false, count: 0 },
         weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
     })
@@ -390,9 +395,14 @@ test('diamonds appear for a full level-one fleet and remain counted after fleet 
     const config = loadGameConfig(undefined, null)
     const server = createGameServer({
         ...config,
-        worldRewards: { goldCount: 0, diamondCount: 2, diamondRespawnSeconds: 10 },
         map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-        chests: { ...config.chests, count: 0 },
+        worldRewards: {
+            ...config.worldRewards,
+            goldCount: 0,
+            diamondCount: 2,
+            diamondRespawnSeconds: 10,
+            chests: { ...config.worldRewards.chests, count: 0 },
+        },
         bots: { ...config.bots, enabled: false, count: 0 },
         weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
     })

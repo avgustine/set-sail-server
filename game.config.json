@@ -9,7 +9,16 @@
   "worldRewards": {
     "goldCount": 50,
     "diamondCount": 10,
-    "diamondRespawnSeconds": 10
+    "diamondRespawnSeconds": 10,
+    "rumBottlesCounts": 10,
+    "rumBottleRestoreHP": 25,
+    "rumBottleRespawnAfterSeconds": 10,
+    "chests": {
+      "count": 10,
+      "respawnSeconds": 10,
+      "rewardMin": 10,
+      "rewardMax": 10
+    }
   },
   "ships": {
     "sailShip": {
@@ -34,16 +43,11 @@
     "hurricane": { "count": 2, "rarity": 0.05, "categoryUpTo": 5 },
     "iceberg": { "count": 0, "rarity": 0.05, "ttlSeconds": 20 }
   },
-  "chests": {
-    "count": 10,
-    "respawnSeconds": 10,
-    "rewardMin": 10,
-    "rewardMax": 10
-  },
   "bots": {
     "enabled": false,
     "count": 0,
     "respawnSeconds": 5,
+    "fireRatePerSecond": 0.5,
     "botNames": [
       "Zeus", "Hera", "Poseidon", "Athena", "Ares", "Apollo", "Artemis",
       "Hermes", "Demeter", "Hephaestus", "Aphrodite", "Hestia", "Hades", "Dionysus"

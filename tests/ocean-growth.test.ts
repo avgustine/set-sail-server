@@ -20,7 +20,9 @@ test('growth, volleys and late-join snapshots are authoritative across clients',
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config, map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    chests: { ...config.chests, count: 0 },
+    worldRewards: {
+      ...config.worldRewards, chests: { ...config.worldRewards.chests, count: 0 },
+    },
   })
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()

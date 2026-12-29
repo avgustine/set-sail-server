@@ -28,6 +28,11 @@ export const Diamond = schema({
   z: t.number(),
 })
 
+export const RumBottle = schema({
+  x: t.number(),
+  z: t.number(),
+})
+
 export const Chest = schema({
   x: t.number(),
   z: t.number(),
@@ -100,6 +105,7 @@ export const OceanState = schema({
   players: t.map(Player).view(),
   coins: t.map(GoldCoin).view(),
   diamonds: t.map(Diamond).view(),
+  rumBottles: t.map(RumBottle).view(),
   chests: t.map(Chest).view(),
   projectiles: t.map(Projectile).view(),
   icebergs: t.map(Iceberg).view(),

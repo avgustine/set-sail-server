@@ -53,7 +53,7 @@ export function addScatteringCoins(context: RewardContext, drops: readonly Scatt
 }
 
 export function dropGold(context: RewardContext, x: number, z: number): void {
-  const { rewardMin, rewardMax } = context.gameConfig.chests
+  const { rewardMin, rewardMax } = context.gameConfig.worldRewards.chests
   addScatteringCoins(context, createGoldDrops(
     x,
     z,

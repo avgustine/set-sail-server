@@ -23,15 +23,21 @@ test('server rejects invalid ports and empty hosts', () => {
 test('game config accepts zero counts and validates all settings', () => {
   const config = loadGameConfig(undefined, null)
   assert.deepEqual(parseGameConfig({
-    ...config, worldRewards: { ...config.worldRewards, goldCount: 0 },
+    ...config, worldRewards: {
+      ...config.worldRewards,
+      goldCount: 0,
+      chests: { ...config.worldRewards.chests, count: 3, respawnSeconds: 0.5, rewardMin: 0, rewardMax: 5 },
+    },
     goldCount: 0, map: { ...config.map, size: 40, islandsCount: 0, landCoverage: 0 },
-    chests: { count: 3, respawnSeconds: 0.5, rewardMin: 0, rewardMax: 5 },
     bots: { ...config.bots, enabled: true, count: 4, respawnSeconds: 0.5 },
   }), {
     map: { ...config.map, size: 40, islandsCount: 0, landCoverage: 0 },
-    goldCount: 0, worldRewards: { ...config.worldRewards, goldCount: 0 },
+    goldCount: 0, worldRewards: {
+      ...config.worldRewards,
+      goldCount: 0,
+      chests: { ...config.worldRewards.chests, count: 3, respawnSeconds: 0.5, rewardMin: 0, rewardMax: 5 },
+    },
     ships: config.ships, weather: config.weather, events: config.events,
-    chests: { count: 3, respawnSeconds: 0.5, rewardMin: 0, rewardMax: 5 },
     bots: { ...config.bots, enabled: true, count: 4, respawnSeconds: 0.5 },
   })
 
@@ -51,25 +57,33 @@ test('game config accepts zero counts and validates all settings', () => {
     { ...config, bots: { ...config.bots, respawnSeconds: -1 } },
     { ...config, bots: { ...config.bots, respawnSeconds: Infinity } },
     { ...config, bots: { ...config.bots, respawnSeconds: 86401 } },
+    { ...config, bots: { ...config.bots, fireRatePerSecond: 0 } },
+    { ...config, bots: { ...config.bots, fireRatePerSecond: -0.5 } },
+    { ...config, bots: { ...config.bots, fireRatePerSecond: Infinity } },
     { ...config, bots: { ...config.bots, botNames: [] } },
     { ...config, bots: { ...config.bots, botNames: [' '] } },
     { ...config, bots: { ...config.bots, botNames: ['a'.repeat(22)] } },
     { ...config, bots: { ...config.bots, botNames: ['Zeus', 1] } },
     { ...config, bots: { ...config.bots, botNames: 'Zeus' } },
-    { ...config, chests: { ...config.chests, respawnSeconds: -1 } },
-    { ...config, chests: { ...config.chests, rewardMin: -1 } },
-    { ...config, chests: { ...config.chests, rewardMax: 1.5 } },
-    { ...config, chests: { ...config.chests, rewardMax: 10001 } },
-    { ...config, chests: { ...config.chests, rewardMin: 6, rewardMax: 5 } },
+    { ...config, worldRewards: { ...config.worldRewards, chests: { ...config.worldRewards.chests, respawnSeconds: -1 } } },
+    { ...config, worldRewards: { ...config.worldRewards, chests: { ...config.worldRewards.chests, rewardMin: -1 } } },
+    { ...config, worldRewards: { ...config.worldRewards, chests: { ...config.worldRewards.chests, rewardMax: 1.5 } } },
+    { ...config, worldRewards: { ...config.worldRewards, chests: { ...config.worldRewards.chests, rewardMax: 10001 } } },
+    { ...config, worldRewards: { ...config.worldRewards, chests: { ...config.worldRewards.chests, rewardMin: 6, rewardMax: 5 } } },
     { ...config, unknown: 1 },
-    { ...config, chests: { ...config.chests, respawn: 2 } },
+    { ...config, worldRewards: { ...config.worldRewards, chests: { ...config.worldRewards.chests, respawn: 2 } } },
   ]) assert.throws(() => parseGameConfig(value))
 })
 
-test('world rewards separate gold and diamonds and validate diamond respawn', () => {
+test('world rewards validate gold, diamonds, rum bottles and chest settings', () => {
   // Arrange
   const config = loadGameConfig(undefined, null)
-  const worldRewards = { goldCount: 75, diamondCount: 12, diamondRespawnSeconds: 20 }
+  assert.equal(config.worldRewards.rumBottlesCounts, 10)
+  assert.equal(config.worldRewards.rumBottleRestoreHP, 25)
+  assert.equal(config.worldRewards.rumBottleRespawnAfterSeconds, 10)
+  const worldRewards = {
+    ...config.worldRewards, goldCount: 75, diamondCount: 12, diamondRespawnSeconds: 20,
+  }
 
   // Act
   const parsed = parseGameConfig({ ...config, worldRewards })
@@ -81,10 +95,23 @@ test('world rewards separate gold and diamonds and validate diamond respawn', ()
     { goldCount: -1 }, { goldCount: 1.5 },
     { diamondCount: -1 }, { diamondCount: 10001 },
     { diamondRespawnSeconds: -1 }, { diamondRespawnSeconds: 86401 },
+    { rumBottlesCounts: -1 }, { rumBottlesCounts: 10001 }, { rumBottleRestoreHP: 0 },
+    { rumBottleRestoreHP: Infinity }, { rumBottleRespawnAfterSeconds: -1 },
+    { rumBottleRespawnAfterSeconds: 86401 },
   ]) {
     assert.throws(() => parseGameConfig({
       ...config, worldRewards: { ...worldRewards, ...invalid },
     }), /worldRewards/)
+  }
+  for (const invalid of [
+    { count: -1 }, { respawnSeconds: 86401 }, { rewardMin: -1 }, { rewardMax: 10001 },
+    { rewardMin: 11, rewardMax: 10 },
+  ]) {
+    assert.throws(() => parseGameConfig({
+      ...config, worldRewards: {
+        ...worldRewards, chests: { ...worldRewards.chests, ...invalid },
+      },
+    }), /worldRewards\.chests/)
   }
 })
 
@@ -261,13 +288,15 @@ test('local config overrides nested settings and validates the merged result', a
 
   const stages = base.ships.sailShip.stages.map((stage) => ({ ...stage, speed: stage.speed / 2 }))
   await writeFile(localPath, JSON.stringify({
-    worldRewards: { goldCount: 0 }, chests: { count: 2 }, weather: { rain: { chance: 0 }, fog: { chance: 0.3 } },
+    worldRewards: {
+      goldCount: 0, chests: { count: 2 },
+    }, weather: { rain: { chance: 0 }, fog: { chance: 0.3 } },
     ships: { sailShip: { stages } },
   }))
   const config = loadGameConfig(baseUrl)
   assert.equal(config.goldCount, 0)
   assert.equal(config.worldRewards.goldCount, 0)
-  assert.deepEqual(config.chests, { ...base.chests, count: 2 })
+  assert.deepEqual(config.worldRewards.chests, { ...base.worldRewards.chests, count: 2 })
   assert.deepEqual(config.weather, { ...base.weather, rain: { chance: 0 }, fog: { chance: 0.3 } })
   assert.deepEqual(config.bots, base.bots)
   assert.deepEqual(config.ships.sailShip.stages, stages)
@@ -286,9 +315,9 @@ test('local config overrides nested settings and validates the merged result', a
   assert.deepEqual(loadGameConfig(baseUrl).ships.sailShip.stages, base.ships.sailShip.stages)
 
   for (const local of [
-    { chests: { rewardMin: base.chests.rewardMax + 1 } },
-    { chests: { count: -1 } },
-    { chests: null },
+    { worldRewards: { chests: { rewardMin: base.worldRewards.chests.rewardMax + 1 } } },
+    { worldRewards: { chests: { count: -1 } } },
+    { worldRewards: { chests: null } },
     { ships: { sailShip: { stages: [{ speed: 2 }] } } },
     { extra: 1 },
     [],

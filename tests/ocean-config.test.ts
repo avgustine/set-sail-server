@@ -128,8 +128,9 @@ test('local ship stages control growth, movement and volleys on the server', asy
   await writeFile(file, JSON.stringify(loadGameConfig(undefined, null)))
   await writeFile(localFile, JSON.stringify({
     map: { islandsCount: 0, landCoverage: 0 },
-    worldRewards: { goldCount: 1, diamondCount: 10, diamondRespawnSeconds: 10 },
-    chests: { count: 0 },
+    worldRewards: {
+      goldCount: 1, diamondCount: 10, diamondRespawnSeconds: 10, chests: { count: 0 },
+    },
     weather: { wind: { chance: 0 } },
     ships: { sailShip: { windResponse: 0, stages: [
       { goldRequired: 0, speed: 0, cannons: 1 },
