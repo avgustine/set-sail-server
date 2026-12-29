@@ -293,7 +293,7 @@ test('cannonballs pass through bay water but cannot cross the island', () => {
   combat.update(1)
   target.x = -5
   const canHitBehindLand = hasTargetAhead('owner', owner, players, chests.values(), [bayIsland])
-  combat.fire('owner', 300)
+  combat.fire('owner', 500)
   combat.update(1)
 
   // Assert

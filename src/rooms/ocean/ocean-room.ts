@@ -1,6 +1,6 @@
 import { ErrorCode, Room, ServerError, type AuthContext, type Client } from '@colyseus/core'
 import { StateView } from '@colyseus/schema'
-import type { GameConfig } from '../../game-config.ts'
+import { getShipConfig, isShipClass, type GameConfig } from '../../game-config.ts'
 import {
   clampShipPosition, getWindVelocity, readMovement, updateSpeed, type MotionCommand, type MovementInput,
 } from '../../game/ship/movement.ts'
@@ -41,7 +41,7 @@ import {
   logPlayerConnected, logServerEmpty, logServerPlayerJoined, logWeatherChanged,
 } from '../../logging/game-events.ts'
 import {
-  Chest, Diamond, Iceberg, Island, IslandPoint, OceanState, Player, Projectile, RumBottle,
+  Chest, Diamond, Iceberg, Island, IslandPoint, OceanState, Player, Projectile, RumBottle, ShipClassSettings,
 } from './state.ts'
 import { dropGold, dropPlayerGold, replenishGold } from './ocean-rewards.ts'
 
@@ -115,6 +115,16 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     this.state.fleetSettings.requiredGold = gameConfig.ships.sailShip.stages.at(-1)!.goldRequired
     this.state.fleetSettings.maxMinions = MAX_MINIONS
     this.state.fleetSettings.maxMinionLevel = gameConfig.ships.sailShip.stages.length
+    for (const shipClass of ['sailShip', 'motorBoat'] as const) {
+      const shipConfig = getShipConfig(gameConfig, shipClass)
+      const settings = new ShipClassSettings()
+      settings.basicMinionPriceGold = shipConfig.basicMinionPriceGold
+      settings.minionUpgradePriceDiamonds = shipConfig.minionUpgradePriceDiamonds
+      settings.requiredGold = shipConfig.stages.at(-1)!.goldRequired
+      settings.maxMinions = MAX_MINIONS
+      settings.maxMinionLevel = shipConfig.stages.length
+      this.state.shipClassSettings.set(shipClass, settings)
+    }
     const generatedMap = generateIslands(gameConfig.map)
     this.state.mapSeed = generatedMap.seed
     for (const [index, generated] of generatedMap.islands.entries()) {
@@ -159,6 +169,14 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       stages: gameConfig.ships.sailShip.stages,
       price: gameConfig.ships.sailShip.basicMinionPriceGold,
       upgradePriceDiamonds: gameConfig.ships.sailShip.minionUpgradePriceDiamonds,
+      settingsFor: (ship) => {
+        const shipConfig = getShipConfig(gameConfig, ship.shipClass)
+        return {
+          stages: shipConfig.stages,
+          price: shipConfig.basicMinionPriceGold,
+          upgradePriceDiamonds: shipConfig.minionUpgradePriceDiamonds,
+        }
+      },
       worldHalfSize: this.worldHalfSize,
       cornerRadiusPercent: gameConfig.map.cornerRadiusPercent,
       chests: () => this.state.chests.values(),
@@ -177,7 +195,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         broadcastNearby(this.clients, this.state.players, 'projectile_hit', { targetType: 'chest', targetId: id, ...impact }, impact.x, impact.z)
         this.chests.hit(id, performance.now())
       },
-      gameConfig.ships.sailShip.stages,
+      (player) => getShipConfig(gameConfig, player.shipClass ?? 'sailShip').stages,
       this.islandCircles,
     )
     this.diamonds = createDiamondSystem({
@@ -224,6 +242,32 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       if (result !== 'fired') client.send('fire_rejected', { reason: result })
       else for (const [id] of this.fleet.members(client.sessionId)) this.combat.fire(id, now)
     })
+    this.onMessage('alt_weapon1', (client) => {
+      const now = performance.now()
+      const result = this.combat.fireAlternate(client.sessionId, now)
+      if (result !== 'fired') {
+        client.send('alt_weapon1_rejected', {
+          reason: result, cooldownMs: this.combat.missileCooldownRemaining(client.sessionId, now),
+        })
+      } else {
+        client.send('missile_cooldown_started', {
+          durationMs: this.combat.missileCooldownRemaining(client.sessionId, now),
+        })
+      }
+    })
+    this.onMessage('missile_barrage', (client) => {
+      const now = performance.now()
+      const result = this.combat.fireMissileBarrage(client.sessionId, now)
+      if (result !== 'fired') {
+        client.send('missile_barrage_rejected', {
+          reason: result, cooldownMs: this.combat.missileCooldownRemaining(client.sessionId, now),
+        })
+      } else {
+        client.send('missile_cooldown_started', {
+          durationMs: this.combat.missileCooldownRemaining(client.sessionId, now),
+        })
+      }
+    })
     this.onMessage('fleet_hire', (client) => {
       client.send('fleet_hire_result', this.fleet.hire(client.sessionId))
     })
@@ -251,13 +295,14 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       const player = getDebugPlayer(client)
       if (!player) return
       for (const [id] of this.fleet.members(client.sessionId)) this.removePlayer(id)
-      const stages = gameConfig.ships.sailShip.stages
+      const shipConfig = getShipConfig(gameConfig, player.shipClass)
+      const stages = shipConfig.stages
       const finalStage = stages.at(-1)
       if (!finalStage) {
         client.send('debug_rejected', { reason: 'no_space' })
         return
       }
-      player.gold = finalStage.goldRequired + gameConfig.ships.sailShip.basicMinionPriceGold * MAX_MINIONS
+      player.gold = finalStage.goldRequired + shipConfig.basicMinionPriceGold * MAX_MINIONS
       player.stage = stages.length - 1
       const ownerStage = getShipStage(finalStage.goldRequired, stages)
       player.scale = ownerStage.scale
@@ -292,7 +337,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       }
       const others = [...this.state.players.values()].filter((other) => other !== player)
       if (!grantGold(
-        player, 25, others, this.worldHalfSize, gameConfig.ships.sailShip.stages,
+        player, 25, others, this.worldHalfSize, getShipConfig(gameConfig, player.shipClass).stages,
         this.state.chests.values(), this.islandCircles, gameConfig.map.cornerRadiusPercent,
       )) {
         client.send('debug_rejected', { reason: 'no_space' })
@@ -361,9 +406,6 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       this.weather.update(now)
       this.botController.spawn(now)
       const inputs = new Map<string, MotionCommand>()
-      const windVelocity = getWindVelocity(
-        this.state.weather.windDirection, this.state.weather.windSpeedMS, this.gameConfig.ships.sailShip.windResponse,
-      )
       const icebergWindVelocity = getWindVelocity(
         this.state.weather.windDirection, this.state.weather.windSpeedMS, 1,
       )
@@ -380,7 +422,8 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
           : this.bots.has(id)
             ? this.botController.movement(id, player, botCoins, this.state.chests.values(), rumBottleTargets)
             : input && now - input.receivedAt < 1000 ? input.movement : { forward: 0, turn: 0 }
-        const stage = getShipStage(player.gold, gameConfig.ships.sailShip.stages)
+        const shipConfig = getShipConfig(gameConfig, player.shipClass)
+        const stage = getShipStage(player.gold, shipConfig.stages)
         const previousSpeed = this.movementSpeeds.get(id)
         if (previousSpeed === undefined) throw new Error(`Missing movement speed for player: ${id}`)
         const slowedUntil = this.slowedUntil.get(id) ?? 0
@@ -393,7 +436,9 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         inputs.set(id, {
           movement, speed: updateSpeed(cappedSpeed, movement.forward, maxSpeed, stage.acceleration, stage.deceleration, dt),
           turnSpeed: stage.turnSpeed,
-          windVelocity,
+          windVelocity: getWindVelocity(
+            this.state.weather.windDirection, this.state.weather.windSpeedMS, shipConfig.windResponse,
+          ),
         })
       })
       moveShips(
@@ -411,7 +456,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
           this.combat.fire(id, now, gameConfig.bots.fireRatePerSecond)
         }
       }
-      this.combat.update(dt)
+      this.combat.update(dt, now)
       this.fire.update(now)
       this.lightning.update(now)
       this.chests.update(now)
@@ -427,6 +472,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
           return ship?.minionLevel ? this.state.players.get(ship.fleetId) : ship
         },
         gameConfig.map.cornerRadiusPercent,
+        (player) => getShipConfig(gameConfig, player.shipClass ?? 'sailShip').stages,
       )
       for (const id of collected) this.regularCoins.delete(id)
       this.replenishGold(now)
@@ -451,7 +497,13 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       options.name.trim().length > 24) {
       throw new ServerError(ErrorCode.INVALID_PAYLOAD, 'Name must contain 1 to 24 characters')
     }
-    const player = createOceanPlayer(options.name.trim(), false, this.state, this.gameConfig, this.worldHalfSize, this.islandCircles)
+    const shipClass = 'shipClass' in options && options.shipClass !== undefined ? options.shipClass : 'sailShip'
+    if (!isShipClass(shipClass)) {
+      throw new ServerError(ErrorCode.INVALID_PAYLOAD, 'Unknown ship class')
+    }
+    const player = createOceanPlayer(
+      options.name.trim(), false, this.state, this.gameConfig, this.worldHalfSize, this.islandCircles, shipClass,
+    )
     if (!player) throw new ServerError(ErrorCode.APPLICATION_ERROR, 'No free space to spawn a ship')
     player.fleetId = client.sessionId
     this.movementSpeeds.set(client.sessionId, 0)
@@ -535,7 +587,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
   private updateLeaderboards(now: number): void {
     if (now < this.nextLeaderboardUpdate) return
     const entries = [...this.state.players].filter(([, player]) => player.minionLevel === 0).map(([id, player]) => ({
-      id, name: player.name, gold: player.gold,
+      id, name: player.name, gold: player.gold, isBot: this.bots.has(id),
     }))
     for (const client of this.clients) client.send('leaderboard_update', entries)
     this.nextLeaderboardUpdate = now + LEADERBOARD_INTERVAL_MS
@@ -607,11 +659,12 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
   }
 
   private hasFullFleet(ownerId: string): boolean {
+    const owner = this.state.players.get(ownerId)
     return hasOceanFullFleet(
       this.state,
       ownerId,
       MAX_MINIONS,
-      this.gameConfig.ships.sailShip.stages.length - 1,
+      getShipConfig(this.gameConfig, owner?.shipClass ?? 'sailShip').stages.length - 1,
     )
   }
 

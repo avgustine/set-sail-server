@@ -1,5 +1,5 @@
-import type { GameConfig } from '../../game-config.ts'
-import { CANNON } from '../../game/weapons/weapons.ts'
+import { getShipConfig, type GameConfig, type ShipClass } from '../../game-config.ts'
+import { CANNON, MACHINE_GUN } from '../../game/weapons/weapons.ts'
 import { getShipStage } from '../../game/ship/stages.ts'
 import { findBotSpawn } from '../../game/bots.ts'
 import { findFreePosition } from '../../game/ship/collision/position.ts'
@@ -28,9 +28,11 @@ export function createOceanPlayer(
   gameConfig: GameConfig,
   worldHalfSize: number,
   islandCircles: readonly CircleObstacle[],
+  shipClass: ShipClass = 'sailShip',
 ): InstanceType<typeof Player> | undefined {
   const player = new Player()
   player.name = name
+  player.shipClass = shipClass
   player.fleetId = ''
   player.minionLevel = 0
   player.x = randomSpawn ? 0 : (Math.random() - 0.5) * 12
@@ -38,14 +40,15 @@ export function createOceanPlayer(
   player.angle = 0
   player.gold = 0
   player.diamonds = 0
-  const stage = getShipStage(player.gold, gameConfig.ships.sailShip.stages)
+  const shipConfig = getShipConfig(gameConfig, shipClass)
+  const stage = getShipStage(player.gold, shipConfig.stages)
   player.stage = stage.index
   player.scale = stage.scale
   player.maxHealth = stage.maxHealth
   player.health = stage.maxHealth
   player.burning = false
   player.frozen = false
-  player.weaponId = CANNON.id
+  player.weaponId = shipClass === 'motorBoat' ? MACHINE_GUN.id : CANNON.id
 
   const circles = worldCircles(state, islandCircles)
   const position = randomSpawn

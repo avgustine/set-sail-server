@@ -1,4 +1,4 @@
-import { getWeapon } from './weapons.ts'
+import { getWeapon, MACHINE_GUN, MISSILE, MISSILE_COST_GOLD } from './weapons.ts'
 import { getShipStage } from '../ship/stages.ts'
 import { CHEST_HALF_LENGTH, CHEST_HALF_WIDTH, type Chest } from '../world-rewards/chests.ts'
 import type { ShipStageConfig } from '../../game-config.ts'
@@ -18,6 +18,7 @@ export interface CombatPlayer {
   gold: number
   scale: number
   weaponId: string
+  shipClass?: string
   fleetId?: string
   minionLevel?: number
 }
@@ -39,6 +40,12 @@ interface ProjectileData {
   remaining: number
   startX: number
   startZ: number
+}
+
+interface BurstData {
+  shotsRemaining: number
+  nextShotAt: number
+  barrelCount: number
 }
 
 const SHIP_HALF_WIDTH = 0.85
@@ -102,12 +109,43 @@ export function createCombat(
   worldHalfSize: number,
   chests: EntityMap<Chest>,
   onChestHit: (chestId: string, impact: ImpactPosition) => void,
-  stages: readonly ShipStageConfig[],
+  stages: readonly ShipStageConfig[] | ((player: CombatPlayer) => readonly ShipStageConfig[]),
   circles: readonly CircleObstacle[] = [],
 ) {
   const lastShots = new Map<string, number>()
+  const lastAlternateShots = new Map<string, number>()
+  const bursts = new Map<string, BurstData>()
   const projectileData = new Map<string, ProjectileData>()
   let nextProjectileId = 0
+  let clock = 0
+
+  function stagesFor(player: CombatPlayer): readonly ShipStageConfig[] {
+    return typeof stages === 'function' ? stages(player) : stages
+  }
+
+  function fireProjectiles(ownerId: string, player: CombatPlayer, weaponId: string, count: number): void {
+    const weapon = getWeapon(weaponId)
+    for (let i = count - 1; i >= 0; i--) {
+      const offset = weapon.muzzleOffset * player.scale - i * 0.8
+      const projectile = createProjectile()
+      projectile.ownerId = ownerId
+      projectile.weaponId = weapon.id
+      projectile.angle = player.angle
+      projectile.x = player.x - Math.sin(player.angle) * offset
+      projectile.z = player.z - Math.cos(player.angle) * offset
+      const id = String(nextProjectileId++)
+      projectiles.set(id, projectile)
+      projectileData.set(id, { remaining: weapon.lifetime, startX: player.x, startZ: player.z })
+    }
+  }
+
+  function weaponCount(stage: ShipStageConfig, weaponId: string): number {
+    const count = weaponId === MACHINE_GUN.id ? stage.machineGuns : stage.cannons
+    if (count === undefined || !Number.isSafeInteger(count) || count < 1) {
+      throw new Error(`Ship stage does not configure weapon ${weaponId}`)
+    }
+    return count
+  }
 
   function fire(ownerId: string, now: number, fireRatePerSecond?: number): 'fired' | 'cooldown' | 'unavailable' {
     const player = players.get(ownerId)
@@ -121,26 +159,100 @@ export function createCombat(
     const cooldownMs = Math.max(weapon.cooldownMs, fireRatePerSecond ? 1000 / fireRatePerSecond : 0)
     if (lastShot !== undefined && now - lastShot < cooldownMs) return 'cooldown'
 
-    const stage = getShipStage(player.gold, stages)
-    const minionStage = player.minionLevel ? stages[player.minionLevel - 1] : undefined
-    const cannonCount = minionStage?.cannons ?? stage.cannons
-    for (let i = cannonCount - 1; i >= 0; i--) {
-      const offset = weapon.muzzleOffset * player.scale - i * 0.8
-      const projectile = createProjectile()
-      projectile.ownerId = ownerId
-      projectile.weaponId = weapon.id
-      projectile.angle = player.angle
-      projectile.x = player.x - Math.sin(player.angle) * offset
-      projectile.z = player.z - Math.cos(player.angle) * offset
-      const id = String(nextProjectileId++)
-      projectiles.set(id, projectile)
-      projectileData.set(id, { remaining: weapon.lifetime, startX: player.x, startZ: player.z })
+    const shipStages = stagesFor(player)
+    const currentStage = getShipStage(player.gold, shipStages)
+    const firingStage = player.minionLevel ? shipStages[player.minionLevel - 1] : currentStage
+    if (!firingStage) return 'unavailable'
+    const count = weaponCount(firingStage, weapon.id)
+    fireProjectiles(ownerId, player, weapon.id, count)
+    if (weapon.id === MACHINE_GUN.id) {
+      bursts.set(ownerId, {
+        shotsRemaining: (weapon.burstShots ?? 1) - 1,
+        nextShotAt: now + (weapon.burstIntervalMs ?? 0),
+        barrelCount: count,
+      })
     }
     lastShots.set(ownerId, now)
     return 'fired'
   }
 
-  function update(delta: number): void {
+  function fireAlternate(ownerId: string, now: number):
+    'fired' | 'cooldown' | 'unavailable' | 'insufficient_gold' {
+    const player = players.get(ownerId)
+    if (!player || player.health <= 0 || player.shipClass !== 'motorBoat' || player.minionLevel) {
+      return 'unavailable'
+    }
+    const shipStages = stagesFor(player)
+    const stage = getShipStage(player.gold, shipStages)
+    const launcherCount = stage.missileLauncher ?? 0
+    if (launcherCount < 1) return 'unavailable'
+    const lastShot = lastAlternateShots.get(ownerId)
+    if (lastShot !== undefined && now - lastShot < MISSILE.cooldownMs) return 'cooldown'
+    const finalStage = shipStages.at(-1)
+    if (!finalStage) throw new Error('Missing final ship stage')
+    const cost = MISSILE_COST_GOLD * launcherCount
+    if (player.gold - cost < finalStage.goldRequired) return 'insufficient_gold'
+
+    player.gold -= cost
+    fireProjectiles(ownerId, player, MISSILE.id, launcherCount)
+    lastAlternateShots.set(ownerId, now)
+    return 'fired'
+  }
+
+  function fireMissileBarrage(ownerId: string, now: number):
+    'fired' | 'cooldown' | 'unavailable' | 'insufficient_gold' {
+    const owner = players.get(ownerId)
+    if (!owner || owner.health <= 0 || owner.shipClass !== 'motorBoat' || owner.minionLevel) {
+      return 'unavailable'
+    }
+    const shipStages = stagesFor(owner)
+    const ownerStage = getShipStage(owner.gold, shipStages)
+    if (!ownerStage.missileLauncher) return 'unavailable'
+    const finalStage = shipStages.at(-1)
+    if (!finalStage) throw new Error('Missing final ship stage')
+
+    const minionLaunchers = [...players].flatMap(([minionId, minion]) => {
+      if (minionId === ownerId || minion.fleetId !== ownerId || minion.health <= 0 ||
+          minion.shipClass !== 'motorBoat' || minion.minionLevel !== shipStages.length) return []
+      const stage = shipStages[minion.minionLevel - 1]
+      const count = stage?.missileLauncher ?? 0
+      return count > 0 ? [{ id: minionId, minion, count }] : []
+    })
+    const totalLaunchers = minionLaunchers.reduce((total, launcher) => total + launcher.count, 0)
+    if (totalLaunchers === 0) return 'unavailable'
+    const lastShot = lastAlternateShots.get(ownerId)
+    if (lastShot !== undefined && now - lastShot < MISSILE.cooldownMs) return 'cooldown'
+    const cost = MISSILE_COST_GOLD * totalLaunchers
+    if (owner.gold - cost < finalStage.goldRequired) return 'insufficient_gold'
+
+    owner.gold -= cost
+    for (const { id, minion, count } of minionLaunchers) {
+      fireProjectiles(id, minion, MISSILE.id, count)
+    }
+    lastAlternateShots.set(ownerId, now)
+    return 'fired'
+  }
+
+  function missileCooldownRemaining(ownerId: string, now: number): number {
+    const lastShot = lastAlternateShots.get(ownerId)
+    return lastShot === undefined ? 0 : Math.max(0, Math.ceil(MISSILE.cooldownMs - (now - lastShot)))
+  }
+
+  function update(delta: number, now = clock + delta * 1000): void {
+    clock = now
+    for (const [ownerId, burst] of bursts) {
+      const player = players.get(ownerId)
+      if (!player || player.health <= 0) {
+        bursts.delete(ownerId)
+        continue
+      }
+      while (burst.shotsRemaining > 0 && burst.nextShotAt <= now) {
+        fireProjectiles(ownerId, player, player.weaponId, burst.barrelCount)
+        burst.shotsRemaining--
+        burst.nextShotAt += getWeapon(player.weaponId).burstIntervalMs ?? 0
+      }
+      if (burst.shotsRemaining === 0) bursts.delete(ownerId)
+    }
     for (const [id, projectile] of projectiles) {
       const data = projectileData.get(id)
       if (!data) throw new Error(`Missing projectile data: ${id}`)
@@ -220,6 +332,8 @@ export function createCombat(
 
   function removePlayer(id: string): void {
     lastShots.delete(id)
+    lastAlternateShots.delete(id)
+    bursts.delete(id)
     for (const [projectileId, projectile] of projectiles) {
       if (projectile.ownerId === id) {
         projectiles.delete(projectileId)
@@ -228,5 +342,5 @@ export function createCombat(
     }
   }
 
-  return { fire, update, removePlayer }
+  return { fire, fireAlternate, fireMissileBarrage, missileCooldownRemaining, update, removePlayer }
 }

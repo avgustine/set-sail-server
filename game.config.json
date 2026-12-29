@@ -30,6 +30,16 @@
         { "goldRequired": 25, "speed": 10, "acceleration": 5, "deceleration": 4, "turnSpeed": 1.8, "cannons": 2 },
         { "goldRequired": 50, "speed": 9, "acceleration": 3, "deceleration": 2.25, "turnSpeed": 1.2, "cannons": 3 }
       ]
+    },
+    "motorBoat": {
+      "windResponse": 0.2,
+      "basicMinionPriceGold": 50,
+      "minionUpgradePriceDiamonds": 10,
+      "stages": [
+        { "goldRequired": 0, "speed": 20, "acceleration": 20, "deceleration": 15, "turnSpeed": 3, "machineGuns": 1 },
+        { "goldRequired": 35, "speed": 12, "acceleration": 5, "deceleration": 4, "turnSpeed": 1.8, "machineGuns": 2 },
+        { "goldRequired": 100, "speed": 9, "acceleration": 3, "deceleration": 2.25, "turnSpeed": 1.2, "machineGuns": 3, "missileLauncher": 1 }
+      ]
     }
   },
   "weather": {

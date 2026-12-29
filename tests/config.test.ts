@@ -174,7 +174,7 @@ test('ship stages require three ordered thresholds and valid speed and cannons',
   const config = loadGameConfig(undefined, null)
   const stages = config.ships.sailShip.stages
   const withStages = (value: unknown) => ({
-    ...config, ships: { sailShip: { ...config.ships.sailShip, stages: value } },
+    ...config, ships: { ...config.ships, sailShip: { ...config.ships.sailShip, stages: value } },
   })
   assert.deepEqual(parseGameConfig(withStages(stages)).ships.sailShip.stages, stages)
   for (const invalid of [
@@ -194,6 +194,27 @@ test('ship stages require three ordered thresholds and valid speed and cannons',
   ]) assert.throws(() => parseGameConfig(withStages(invalid)), /ships\.sailShip/)
   assert.equal(parseGameConfig(withStages(stages.map((stage, i) => i === 0 ? { ...stage, speed: 0 } : stage)))
     .ships.sailShip.stages[0]?.speed, 0)
+})
+
+test('motor boat stages validate machine guns and missile launcher configuration', () => {
+  const config = loadGameConfig(undefined, null)
+  const stages = config.ships.motorBoat.stages
+  const withStages = (value: unknown) => ({
+    ...config, ships: { ...config.ships, motorBoat: { ...config.ships.motorBoat, stages: value } },
+  })
+
+  assert.deepEqual(parseGameConfig(withStages(stages)).ships.motorBoat.stages, stages)
+  assert.equal(config.ships.motorBoat.windResponse, 0.2)
+  assert.equal(config.ships.motorBoat.minionUpgradePriceDiamonds, 10)
+  for (const invalid of [
+    stages.map((stage, index) => index === 0 ? { ...stage, machineGuns: 0 } : stage),
+    stages.map((stage, index) => index === 0 ? { ...stage, machineGuns: 1.5 } : stage),
+    stages.map((stage, index) => index === 2 ? { ...stage, missileLauncher: 0 } : stage),
+    stages.map((stage, index) => index === 2 ? { ...stage, missileLauncher: undefined } : stage),
+    stages.map((stage, index) => index === 1 ? { ...stage, missileLauncher: 1 } : stage),
+    stages.map((stage, index) => index === 0 ? { ...stage, cannons: 1 } : stage),
+    stages.map((stage, index) => index === 1 ? { ...stage, extra: true } : stage),
+  ]) assert.throws(() => parseGameConfig(withStages(invalid)), /ships\.motorBoat/)
 })
 
 test('minion prices default and validate configured values', () => {

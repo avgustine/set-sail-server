@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { loadGameConfig } from '../src/game-config.ts'
-import { createFleetSystem, type FleetShip } from '../src/game/fleet/fleet.ts'
+import { createFleetSystem, type FleetClassSettings, type FleetShip } from '../src/game/fleet/fleet.ts'
 import { createFleetNavigation, findFleetWaypoint } from '../src/game/fleet/navigation.ts'
 import { segmentCircleIntersectionTime } from '../src/game/ship/collision/geometry.ts'
 import { collectGold } from '../src/game/world-rewards/gold.ts'
@@ -9,7 +9,7 @@ import { createCombat, type Projectile } from '../src/game/weapons/combat.ts'
 
 function makeShip(overrides: Partial<FleetShip> = {}): FleetShip {
   return {
-    name: 'Owner', x: 0, z: 0, angle: 0, scale: 1.6, fleetId: 'owner', minionLevel: 0,
+    name: 'Owner', shipClass: 'sailShip', x: 0, z: 0, angle: 0, scale: 1.6, fleetId: 'owner', minionLevel: 0,
       gold: 100, diamonds: 0, diamonds: 0, health: 300, maxHealth: 300, stage: 2, burning: false, frozen: false,
     weaponId: 'cannon', ...overrides,
   }
@@ -135,6 +135,43 @@ test('fleet upgrade cap follows the configured class stage count', () => {
     assert.ok(upgrades.every((result) => result.ok && result.level === stages.length))
     assert.deepEqual(maxLevel, { ok: false, reason: 'max_level' })
     assert.equal(owner.diamonds, 0)
+})
+
+test('motor boat fleet uses its own hire and upgrade prices and stages', () => {
+  const motorConfig = loadGameConfig(undefined, null).ships.motorBoat
+  const owner = makeShip({ shipClass: 'motorBoat', gold: 350, diamonds: 10 })
+  const players = new Map<string, FleetShip>([['owner', owner]])
+  const fleet = createFleetSystem({
+    players,
+    createShip: () => makeShip(),
+    stages: loadGameConfig(undefined, null).ships.sailShip.stages,
+    price: 50,
+    upgradePriceDiamonds: 5,
+    settingsFor: (ship): FleetClassSettings => ship.shipClass === 'motorBoat'
+      ? {
+        stages: motorConfig.stages,
+        price: motorConfig.basicMinionPriceGold,
+        upgradePriceDiamonds: motorConfig.minionUpgradePriceDiamonds,
+      }
+      : {
+        stages: loadGameConfig(undefined, null).ships.sailShip.stages,
+        price: 50,
+        upgradePriceDiamonds: 5,
+      },
+    worldHalfSize: 120,
+    chests: () => [],
+    obstacles: () => [],
+    onSpawn: () => {},
+    random: () => 0,
+  })
+
+  const hired = Array.from({ length: 5 }, () => fleet.hire('owner'))
+  assert.ok(hired.every((result) => result.ok))
+  assert.equal(owner.gold, 100)
+  const minion = players.get(hired[0]!.ok ? hired[0]!.minionId : '')
+  assert.equal(minion?.shipClass, 'motorBoat')
+  assert.equal(fleet.upgrade('owner').ok, true)
+  assert.equal(owner.diamonds, 0)
 })
 
 test('followers choose a clear waypoint around an island', () => {

@@ -11,6 +11,7 @@ interface Position {
 }
 
 interface Collector extends Position {
+  shipClass?: string
   angle: number
   gold: number
   health: number
@@ -67,6 +68,7 @@ export function collectGold(
   circles: readonly CircleObstacle[] = [],
   recipientFor?: (id: string, player: Collector) => Collector | undefined,
   cornerRadiusPercent = 20,
+  stagesFor?: (player: Collector) => readonly ShipStageConfig[],
 ): string[] {
   const collected: string[] = []
   const obstacles = [...chests]
@@ -90,7 +92,7 @@ export function collectGold(
       if (!grantGold(
         recipient, 1,
         [...players.values()].filter((player) => player !== recipient),
-        worldHalfSize, stages, obstacles, circles, cornerRadiusPercent,
+        worldHalfSize, stagesFor?.(recipient) ?? stages, obstacles, circles, cornerRadiusPercent,
       )) continue
       coins.delete(coinId)
       collected.push(coinId)

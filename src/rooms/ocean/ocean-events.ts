@@ -72,7 +72,10 @@ export function onProjectileHit(
     {
       targetType: 'ship', targetId, ...impact,
       destruction: remainingHealth === 0 ? (Math.random() < 0.5 ? 'sinking' : 'explosion') : null,
-      ship: { x: target.x, z: target.z, angle: target.angle, scale: target.scale, stage: target.stage },
+      ship: {
+        x: target.x, z: target.z, angle: target.angle, scale: target.scale,
+        stage: target.stage, shipClass: target.shipClass,
+      },
     },
     impact.x,
     impact.z,
@@ -97,7 +100,10 @@ export function onFireDamage(
     {
       targetId,
       destruction: Math.random() < 0.5 ? 'sinking' : 'explosion',
-      ship: { x: target.x, z: target.z, angle: target.angle, scale: target.scale, stage: target.stage },
+      ship: {
+        x: target.x, z: target.z, angle: target.angle, scale: target.scale,
+        stage: target.stage, shipClass: target.shipClass,
+      },
     },
     target.x,
     target.z,

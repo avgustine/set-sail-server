@@ -64,7 +64,7 @@ test('growth, volleys and late-join snapshots are authoritative across clients',
 
   first.send('fire')
   await waitFor(() => first.state.projectiles?.size === 2 && second.state.projectiles?.size === 2, 'two-projectile volley')
-  await delay(310)
+  await delay(510)
   ship.gold = 49
   ship.health = 75
   const nextCoin = serverRoom.state.coins.values().next().value

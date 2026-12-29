@@ -6,7 +6,18 @@ export interface ShipStageConfig {
   acceleration: number
   deceleration: number
   turnSpeed: number
-  cannons: number
+  cannons?: number
+  machineGuns?: number
+  missileLauncher?: number
+}
+
+export type ShipClass = 'sailShip' | 'motorBoat'
+
+export interface ShipClassConfig {
+  stages: ShipStageConfig[]
+  windResponse: number
+  basicMinionPriceGold: number
+  minionUpgradePriceDiamonds: number
 }
 
 export type WindDirection = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw'
@@ -48,14 +59,7 @@ export interface GameConfig {
   map: MapConfig
   goldCount: number
   worldRewards: WorldRewardsConfig
-  ships: {
-    sailShip: {
-      stages: ShipStageConfig[]
-      windResponse: number
-      basicMinionPriceGold: number
-      minionUpgradePriceDiamonds: number
-    }
-  }
+  ships: Record<ShipClass, ShipClassConfig>
   weather: WeatherConfig
   events: {
     hurricane: { count: number, rarity: number, categoryUpTo: number }
@@ -141,6 +145,77 @@ function parseWindConfig(value: unknown): WindConfig {
   return { chance: setting.chance, strategy, strengthUpToMS: setting.strengthUpToMS }
 }
 
+export function isShipClass(value: unknown): value is ShipClass {
+  return value === 'sailShip' || value === 'motorBoat'
+}
+
+export function getShipConfig(config: GameConfig, shipClass: string): ShipClassConfig {
+  if (!isShipClass(shipClass)) throw new Error(`Unknown ship class: ${shipClass}`)
+  return config.ships[shipClass]
+}
+
+function parseShipConfig(value: unknown, shipClass: ShipClass): ShipClassConfig {
+  const name = `ships.${shipClass}`
+  const ship = record(value, name, [
+    'stages', 'windResponse', 'basicMinionPriceGold', 'minionUpgradePriceDiamonds',
+  ])
+  const windResponse = nonNegativeNumber(ship.windResponse, `${name}.windResponse`)
+  const basicMinionPriceGold = integer(
+    ship.basicMinionPriceGold, `${name}.basicMinionPriceGold`, 0, Number.MAX_SAFE_INTEGER,
+  )
+  const minionUpgradePriceDiamonds = ship.minionUpgradePriceDiamonds === undefined
+    ? 5
+    : integer(
+      ship.minionUpgradePriceDiamonds, `${name}.minionUpgradePriceDiamonds`, 0, Number.MAX_SAFE_INTEGER,
+    )
+  if (!Array.isArray(ship.stages) || ship.stages.length !== 3) {
+    throw new RangeError(`${name}.stages must contain exactly 3 stages`)
+  }
+  const weaponField = shipClass === 'sailShip' ? 'cannons' : 'machineGuns'
+  const stages = ship.stages.map((value: unknown, index: number): ShipStageConfig => {
+    const stageName = `${name}.stages[${index}]`
+    const stage = record(value, stageName, [
+      'goldRequired', 'speed', 'acceleration', 'deceleration', 'turnSpeed',
+      'cannons', 'machineGuns', 'missileLauncher',
+    ])
+    if (shipClass === 'sailShip' && ('machineGuns' in stage || 'missileLauncher' in stage)) {
+      throw new TypeError(`${stageName} may only configure cannons`)
+    }
+    if (shipClass === 'motorBoat' && 'cannons' in stage) {
+      throw new TypeError(`${stageName} may only configure machineGuns`)
+    }
+    const goldRequired = integer(stage.goldRequired, `${stageName}.goldRequired`, 0, Number.MAX_SAFE_INTEGER)
+    if (typeof stage.speed !== 'number' || !Number.isFinite(stage.speed) || stage.speed < 0) {
+      throw new RangeError(`${stageName}.speed must be a non-negative finite number`)
+    }
+    const weaponCount = integer(stage[weaponField], `${stageName}.${weaponField}`, 1, 100)
+    const common = {
+      goldRequired, speed: stage.speed,
+      acceleration: positiveNumber(stage.acceleration, `${stageName}.acceleration`),
+      deceleration: positiveNumber(stage.deceleration, `${stageName}.deceleration`),
+      turnSpeed: positiveNumber(stage.turnSpeed, `${stageName}.turnSpeed`),
+    }
+    if (shipClass === 'sailShip') return { ...common, cannons: weaponCount }
+    return {
+      ...common,
+      machineGuns: weaponCount,
+      ...(stage.missileLauncher === undefined
+        ? {}
+        : { missileLauncher: integer(stage.missileLauncher, `${stageName}.missileLauncher`, 1, 100) }),
+    }
+  })
+  if (stages[0]?.goldRequired !== 0 ||
+      stages.some((stage, index) => index > 0 && stage.goldRequired <= stages[index - 1]!.goldRequired)) {
+    throw new RangeError(`${name}.stages goldRequired must start at 0 and increase strictly`)
+  }
+  if (shipClass === 'motorBoat' &&
+      (stages.slice(0, -1).some((stage) => stage.missileLauncher !== undefined) ||
+        stages.at(-1)?.missileLauncher === undefined)) {
+    throw new RangeError('ships.motorBoat must unlock missileLauncher only at the final stage')
+  }
+  return { stages, windResponse, basicMinionPriceGold, minionUpgradePriceDiamonds }
+}
+
 export function parseGameConfig(value: unknown): GameConfig {
   const config = record(value, 'game', ['map', 'goldCount', 'worldRewards', 'ships', 'weather', 'events', 'chests', 'bots'])
   const map = record(config.map, 'map', ['generation', 'name', 'size', 'islandsCount', 'landCoverage', 'cornerRadiusPercent', 'seed'])
@@ -208,41 +283,10 @@ export function parseGameConfig(value: unknown): GameConfig {
     'count', 'respawnSeconds', 'rewardMin', 'rewardMax',
   ])
   const bots = record(config.bots, 'bots', ['enabled', 'count', 'respawnSeconds', 'fireRatePerSecond', 'botNames'])
-  const ships = record(config.ships, 'ships', ['sailShip'])
-  const sailShip = record(ships.sailShip, 'ships.sailShip', [
-    'stages', 'windResponse', 'basicMinionPriceGold', 'minionUpgradePriceDiamonds',
-  ])
-  const windResponse = nonNegativeNumber(sailShip.windResponse, 'ships.sailShip.windResponse')
-  const basicMinionPriceGold = integer(
-    sailShip.basicMinionPriceGold, 'ships.sailShip.basicMinionPriceGold', 0, Number.MAX_SAFE_INTEGER,
-  )
-  const minionUpgradePriceDiamonds = sailShip.minionUpgradePriceDiamonds === undefined
-    ? 5
-    : integer(
-      sailShip.minionUpgradePriceDiamonds,
-      'ships.sailShip.minionUpgradePriceDiamonds', 0, Number.MAX_SAFE_INTEGER,
-    )
-  if (!Array.isArray(sailShip.stages) || sailShip.stages.length !== 3) {
-    throw new RangeError('ships.sailShip.stages must contain exactly 3 stages')
-  }
-  const stages = sailShip.stages.map((value: unknown, index: number): ShipStageConfig => {
-    const name = `ships.sailShip.stages[${index}]`
-    const stage = record(value, name, ['goldRequired', 'speed', 'acceleration', 'deceleration', 'turnSpeed', 'cannons'])
-    const goldRequired = integer(stage.goldRequired, `${name}.goldRequired`, 0, Number.MAX_SAFE_INTEGER)
-    if (typeof stage.speed !== 'number' || !Number.isFinite(stage.speed) || stage.speed < 0) {
-      throw new RangeError(`${name}.speed must be a non-negative finite number`)
-    }
-    return {
-      goldRequired, speed: stage.speed,
-      acceleration: positiveNumber(stage.acceleration, `${name}.acceleration`),
-      deceleration: positiveNumber(stage.deceleration, `${name}.deceleration`),
-      turnSpeed: positiveNumber(stage.turnSpeed, `${name}.turnSpeed`),
-      cannons: integer(stage.cannons, `${name}.cannons`, 1, 100),
-    }
-  })
-  if (stages[0]?.goldRequired !== 0 ||
-      stages.some((stage, index) => index > 0 && stage.goldRequired <= stages[index - 1]!.goldRequired)) {
-    throw new RangeError('ships.sailShip.stages goldRequired must start at 0 and increase strictly')
+  const ships = record(config.ships, 'ships', ['sailShip', 'motorBoat'])
+  const shipConfigs: GameConfig['ships'] = {
+    sailShip: parseShipConfig(ships.sailShip, 'sailShip'),
+    motorBoat: parseShipConfig(ships.motorBoat, 'motorBoat'),
   }
   const weatherSettings = record(config.weather, 'weather')
   const wind = parseWindConfig(weatherSettings.wind)
@@ -308,7 +352,7 @@ export function parseGameConfig(value: unknown): GameConfig {
         rewardMax,
       },
     },
-    ships: { sailShip: { stages, windResponse, basicMinionPriceGold, minionUpgradePriceDiamonds } },
+    ships: shipConfigs,
     weather,
     events: { hurricane: {
       count: integer(hurricane.count, 'events.hurricane.count', 0, 10000),
@@ -346,7 +390,7 @@ function readConfig(path: URL, optional = false): unknown {
 }
 
 function mergeConfig(base: unknown, override: unknown, path = ''): unknown {
-  if (path === 'ships.sailShip.stages' && Array.isArray(base) && Array.isArray(override)) {
+  if (path.startsWith('ships.') && path.endsWith('.stages') && Array.isArray(base) && Array.isArray(override)) {
     return override.map((stage: unknown, index: number) => mergeConfig(base[index], stage, `${path}[${index}]`))
   }
   if (typeof base !== 'object' || base === null || Array.isArray(base) ||

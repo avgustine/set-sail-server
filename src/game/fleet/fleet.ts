@@ -8,6 +8,7 @@ import type { MovementInput } from '../ship/movement.ts'
 
 export interface FleetShip extends CollisionShip {
   name: string
+  shipClass: string
   fleetId: string
   minionLevel: number
   gold: number
@@ -33,6 +34,12 @@ export type HireResult =
 export type UpgradeResult =
     | { ok: true, minionId: string, level: number }
     | { ok: false, reason: 'unavailable' | 'fleet_incomplete' | 'insufficient_diamonds' | 'max_level' }
+
+export interface FleetClassSettings {
+  stages: readonly ShipStageConfig[]
+  price: number
+  upgradePriceDiamonds: number
+}
 
 export const MAX_MINIONS = 5
 const MAX_SPAWN_DISTANCE = 20
@@ -77,6 +84,7 @@ export function createFleetSystem<Ship extends FleetShip>(options: {
     cornerRadiusPercent?: number
   chests: () => Iterable<Point>
   obstacles: () => readonly CircleObstacle[]
+  settingsFor?: (ship: Ship) => FleetClassSettings
   onSpawn: (id: string) => void
   onTeleport?: (id: string, ownerId: string, previous: Point, position: Point) => void
   random?: () => number
@@ -93,18 +101,20 @@ export function createFleetSystem<Ship extends FleetShip>(options: {
     if (!owner || owner.health <= 0 || owner.minionLevel > 0 || owner.fleetId !== ownerId) {
       return { ok: false, reason: 'unavailable' }
     }
-    const lastStage = options.stages.at(-1)
+    const settings = options.settingsFor?.(owner) ?? options
+    const lastStage = settings.stages.at(-1)
     if (!lastStage) throw new Error('Missing final ship stage')
-    if (owner.stage !== options.stages.length - 1 || owner.gold < lastStage.goldRequired) {
+    if (owner.stage !== settings.stages.length - 1 || owner.gold < lastStage.goldRequired) {
       return { ok: false, reason: 'stage_required' }
     }
-    if (owner.gold - lastStage.goldRequired < options.price) return { ok: false, reason: 'insufficient_gold' }
+    if (owner.gold - lastStage.goldRequired < settings.price) return { ok: false, reason: 'insufficient_gold' }
     const currentMembers = members(ownerId)
     if (currentMembers.length >= MAX_MINIONS) return { ok: false, reason: 'fleet_full' }
 
-    const stage = getShipStage(0, options.stages)
+    const stage = getShipStage(0, settings.stages)
     const ship = options.createShip()
     ship.name = randomMinionName(options.random)
+    ship.shipClass = owner.shipClass
     ship.fleetId = ownerId
     ship.minionLevel = 1
     ship.angle = owner.angle
@@ -129,7 +139,7 @@ export function createFleetSystem<Ship extends FleetShip>(options: {
       id = `minion:${nextId++}`
     } while (options.players.get(id))
     options.players.set(id, ship)
-    owner.gold -= options.price
+    owner.gold -= settings.price
     options.onSpawn(id)
     return { ok: true, minionId: id }
   }
@@ -139,27 +149,28 @@ export function createFleetSystem<Ship extends FleetShip>(options: {
         if (!owner || owner.health <= 0 || owner.minionLevel > 0 || owner.fleetId !== ownerId) {
             return { ok: false, reason: 'unavailable' }
         }
+        const settings = options.settingsFor?.(owner) ?? options
         const currentMembers = members(ownerId).filter(([, ship]) => ship.health > 0)
         if (currentMembers.length < MAX_MINIONS) return { ok: false, reason: 'fleet_incomplete' }
         const candidate = currentMembers
-            .filter(([, ship]) => ship.minionLevel < options.stages.length)
+            .filter(([, ship]) => ship.minionLevel < settings.stages.length)
             .reduce<[string, Ship] | undefined>((lowest, member) =>
                 !lowest || member[1].minionLevel < lowest[1].minionLevel ? member : lowest, undefined)
         if (!candidate) return { ok: false, reason: 'max_level' }
-        if (owner.diamonds < options.upgradePriceDiamonds) {
+        if (owner.diamonds < settings.upgradePriceDiamonds) {
             return { ok: false, reason: 'insufficient_diamonds' }
         }
 
         const [minionId, minion] = candidate
-        const stageConfig = options.stages[minion.minionLevel]
+        const stageConfig = settings.stages[minion.minionLevel]
         if (!stageConfig) return { ok: false, reason: 'max_level' }
-        const stage = getShipStage(stageConfig.goldRequired, options.stages)
+        const stage = getShipStage(stageConfig.goldRequired, settings.stages)
         minion.minionLevel = stage.index + 1
         minion.stage = stage.index
         minion.scale = stage.scale
         minion.maxHealth = stage.maxHealth
         minion.health = minion.maxHealth
-        owner.diamonds -= options.upgradePriceDiamonds
+        owner.diamonds -= settings.upgradePriceDiamonds
         return { ok: true, minionId, level: minion.minionLevel }
     }
 

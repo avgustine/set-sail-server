@@ -65,9 +65,13 @@ test('bots share the room, respawn after the configured delay and disappear with
 
   const first = await client.joinOrCreate('ocean', { name: 'First' })
   rooms.push(first)
+  let leaderboard: Array<{ id: string, isBot: boolean }> = []
+  first.onMessage('leaderboard_update', (entries: typeof leaderboard) => { leaderboard = entries })
   const serverRoom = matchMaker.getLocalRoomById(first.roomId)
   assert.ok(serverRoom instanceof OceanRoom)
   await waitFor(() => serverRoom.state.players.size === 3, 'two bots spawned')
+  await waitFor(() => leaderboard.some(({ id, isBot }) => id === first.sessionId && !isBot) &&
+    leaderboard.filter(({ isBot }) => isBot).length === 2, 'leaderboard participant types')
   const botIds = [...serverRoom.state.players.keys()].filter((id) => id !== first.sessionId)
   assert.equal(botIds.length, 2)
   const botId = botIds[0]!
