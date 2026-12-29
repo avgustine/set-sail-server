@@ -32,7 +32,7 @@ export interface GameConfig {
   map: MapConfig
   goldCount: number
   ships: {
-    sailShip: { stages: ShipStageConfig[], windResponse: number }
+    sailShip: { stages: ShipStageConfig[], windResponse: number, basicMinionPrice: number }
   }
   weather: WeatherConfig
   events: {
@@ -171,8 +171,9 @@ export function parseGameConfig(value: unknown): GameConfig {
   const chests = record(config.chests, 'chests', ['count', 'respawnSeconds', 'rewardMin', 'rewardMax'])
   const bots = record(config.bots, 'bots', ['enabled', 'count', 'respawnSeconds', 'botNames'])
   const ships = record(config.ships, 'ships', ['sailShip'])
-  const sailShip = record(ships.sailShip, 'ships.sailShip', ['stages', 'windResponse'])
+  const sailShip = record(ships.sailShip, 'ships.sailShip', ['stages', 'windResponse', 'basicMinionPrice'])
   const windResponse = nonNegativeNumber(sailShip.windResponse, 'ships.sailShip.windResponse')
+  const basicMinionPrice = integer(sailShip.basicMinionPrice, 'ships.sailShip.basicMinionPrice', 0, Number.MAX_SAFE_INTEGER)
   if (!Array.isArray(sailShip.stages) || sailShip.stages.length !== 3) {
     throw new RangeError('ships.sailShip.stages must contain exactly 3 stages')
   }
@@ -234,7 +235,7 @@ export function parseGameConfig(value: unknown): GameConfig {
   return {
     map: mapConfig,
     goldCount: integer(config.goldCount, 'goldCount', 0, 10000),
-    ships: { sailShip: { stages, windResponse } },
+    ships: { sailShip: { stages, windResponse, basicMinionPrice } },
     weather,
     events: { hurricane: {
       count: integer(hurricane.count, 'events.hurricane.count', 0, 10000),

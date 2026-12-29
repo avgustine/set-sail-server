@@ -14,6 +14,11 @@ export interface CircleObstacle extends Point {
 export interface CollisionShip extends Point {
   angle: number
   scale: number
+  fleetId?: string | undefined
+}
+
+export function sameFleet(first: { fleetId?: string | undefined }, second: { fleetId?: string | undefined }): boolean {
+  return !!first.fleetId && first.fleetId === second.fleetId
 }
 
 export interface Box extends Point {
@@ -85,7 +90,7 @@ export function isShipPositionFree(
   if (Math.abs(ship.x) > limit + EPSILON || Math.abs(ship.z) > limit + EPSILON) return false
   const box = shipBox(ship)
   for (const other of players) {
-    if (other !== ship && overlaps(box, shipBox(other))) return false
+    if (other !== ship && !sameFleet(ship, other) && overlaps(box, shipBox(other))) return false
   }
   for (const chest of chests) {
     if (overlaps(box, chestBox(chest))) return false
@@ -198,7 +203,7 @@ export function isShipPathClear(
   if (dx === 0 && dz === 0) return true
   const box = shipBox(ship)
   for (const other of players) {
-    if (other !== ship && sweep(box, shipBox(other), dx, dz)) return false
+    if (other !== ship && !sameFleet(ship, other) && sweep(box, shipBox(other), dx, dz)) return false
   }
   for (const chest of chests) {
     if (sweep(box, chestBox(chest), dx, dz)) return false

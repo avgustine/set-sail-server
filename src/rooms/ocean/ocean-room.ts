@@ -12,6 +12,7 @@ import { moveShips } from '../../game/ship/collision/motion.ts'
 import { findFreePosition } from '../../game/ship/collision/position.ts'
 import { getShipStage } from '../../game/ship/stages.ts'
 import { botMovement, findBotSpawn, randomBotName } from '../../game/bots.ts'
+import { createFleetSystem, MAX_MINIONS } from '../../game/fleet/fleet.ts'
 import { createCombat, hasTargetAhead, type ImpactPosition } from '../../game/weapons/combat.ts'
 import { CANNON } from '../../game/weapons/weapons.ts'
 import { createWeatherSystem, weatherZoneChanges } from '../../game/weather/weather.ts'
@@ -50,6 +51,7 @@ function syncInterestMap<T extends InterestEntity>(
   x: number,
   z: number,
   alwaysVisibleId?: string,
+  alwaysVisible?: (entity: T) => boolean,
 ): void {
   for (const [id, entity] of entities) {
     const visible = view.has(entity)
@@ -57,7 +59,7 @@ function syncInterestMap<T extends InterestEntity>(
     const dx = entity.x - x
     const dz = entity.z - z
     const inRange = dx * dx + dz * dz <= radius * radius
-    if (id === alwaysVisibleId || inRange) {
+    if (id === alwaysVisibleId || alwaysVisible?.(entity) || inRange) {
       if (!visible) view.add(entity)
     } else if (visible) {
       view.remove(entity)
@@ -77,6 +79,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
   private nextBotId = 0
   private nextBotSpawnAttempt = 0
   private combat!: ReturnType<typeof createCombat>
+  private fleet!: ReturnType<typeof createFleetSystem<InstanceType<typeof Player>>>
   private chests!: ReturnType<typeof createChestSystem>
   private icebergs!: ReturnType<typeof createIcebergSystem>
   private weather!: ReturnType<typeof createWeatherSystem>
@@ -95,6 +98,9 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     this.gameConfig = gameConfig
     this.worldHalfSize = gameConfig.map.size / 2
     this.state.worldSize = gameConfig.map.size
+    this.state.fleetSettings.basicMinionPrice = gameConfig.ships.sailShip.basicMinionPrice
+    this.state.fleetSettings.requiredGold = gameConfig.ships.sailShip.stages.at(-1)!.goldRequired
+    this.state.fleetSettings.maxMinions = MAX_MINIONS
     const generatedMap = generateIslands(gameConfig.map)
     this.state.mapSeed = generatedMap.seed
     for (const [index, generated] of generatedMap.islands.entries()) {
@@ -133,6 +139,22 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       gameConfig.chests.respawnSeconds, this.worldHalfSize, () => new Chest(),
       (x, z) => this.dropGold(x, z), Math.random, this.islandCircles,
     )
+    this.fleet = createFleetSystem({
+      players: this.state.players,
+      createShip: () => new Player(),
+      stages: gameConfig.ships.sailShip.stages,
+      price: gameConfig.ships.sailShip.basicMinionPrice,
+      worldHalfSize: this.worldHalfSize,
+      chests: () => this.state.chests.values(),
+      obstacles: () => this.worldCircles(),
+      onSpawn: (id) => { this.movementSpeeds.set(id, 0) },
+      onTeleport: (id, ownerId, previous, position) => {
+        this.movementSpeeds.set(id, 0)
+        this.broadcastNearbyAtPositions(
+          'ship_teleported', { targetId: id, ...position }, [previous, position], [ownerId], true,
+        )
+      },
+    })
     this.combat = createCombat(
       this.state.players, this.state.projectiles, () => new Projectile(),
       (attackerId, targetId, remainingHealth, impact) => this.onProjectileHit(attackerId, targetId, remainingHealth, impact),
@@ -158,8 +180,13 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       this.movementInputs.set(client.sessionId, { movement, receivedAt: performance.now() })
     })
     this.onMessage('fire', (client) => {
-      const result = this.combat.fire(client.sessionId, performance.now())
+      const now = performance.now()
+      const result = this.combat.fire(client.sessionId, now)
       if (result !== 'fired') client.send('fire_rejected', { reason: result })
+      else for (const [id] of this.fleet.members(client.sessionId)) this.combat.fire(id, now)
+    })
+    this.onMessage('fleet_hire', (client) => {
+      client.send('fleet_hire_result', this.fleet.hire(client.sessionId))
     })
     const getDebugPlayer = (client: OceanClient) => {
       if (!debug) {
@@ -227,7 +254,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       const destination = {
         x: value.direction === 'east' ? limit : value.direction === 'west' ? -limit : 0,
         z: value.direction === 'south' ? limit : value.direction === 'north' ? -limit : 0,
-        angle: player.angle, scale: player.scale,
+        angle: player.angle, scale: player.scale, fleetId: player.fleetId,
       }
       const others = [...this.state.players.values()].filter((other) => other !== player)
       const position = findFreePosition(
@@ -264,9 +291,9 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         : []
       this.state.players.forEach((player, id) => {
         const input = this.movementInputs.get(id)
-        const movement = this.bots.has(id)
-          ? botMovement(player, botCoins, this.state.chests.values())
-          : input && now - input.receivedAt < 1000 ? input.movement : { forward: 0, turn: 0 }
+        const movement = player.minionLevel > 0 ? this.fleet.movement(id, now)
+          : this.bots.has(id) ? botMovement(player, botCoins, this.state.chests.values())
+            : input && now - input.receivedAt < 1000 ? input.movement : { forward: 0, turn: 0 }
         const stage = getShipStage(player.gold, gameConfig.ships.sailShip.stages)
         const previousSpeed = this.movementSpeeds.get(id)
         if (previousSpeed === undefined) throw new Error(`Missing movement speed for player: ${id}`)
@@ -305,6 +332,10 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         this.state.coins, this.state.players, this.worldHalfSize, gameConfig.ships.sailShip.stages,
         this.state.chests.values(), this.scatteringCoins,
         this.islandCircles,
+        (id) => {
+          const ship = this.state.players.get(id)
+          return ship?.minionLevel ? this.state.players.get(ship.fleetId) : ship
+        },
       )
       for (const id of collected) this.regularCoins.delete(id)
       this.replenishGold(now)
@@ -329,6 +360,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     }
     const player = this.createPlayer(options.name.trim())
     if (!player) throw new ServerError(ErrorCode.APPLICATION_ERROR, 'No free space to spawn a ship')
+    player.fleetId = client.sessionId
     this.movementSpeeds.set(client.sessionId, 0)
     this.state.players.set(client.sessionId, player)
     const firstHuman = this.humanPlayers.size === 0
@@ -349,6 +381,8 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
   private createPlayer(name: string, randomSpawn = false): InstanceType<typeof Player> | undefined {
     const player = new Player()
     player.name = name
+    player.fleetId = ''
+    player.minionLevel = 0
     player.x = randomSpawn ? 0 : (Math.random() - 0.5) * 12
     player.z = randomSpawn ? 0 : (Math.random() - 0.5) * 12
     player.angle = 0
@@ -401,6 +435,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         z: player.z + normal.z * (distance + extraDistance),
         angle: player.angle,
         scale: player.scale,
+        fleetId: player.fleetId,
       }
       clampShipPosition(destination, this.worldHalfSize)
       if (Math.hypot(destination.x - iceberg.x, destination.z - iceberg.z) < minimumSeparation) continue
@@ -430,7 +465,8 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
   private updateClientInterest(client: OceanClient, player: InstanceType<typeof Player>): void {
     const view = client.view
     if (!view) throw new Error(`Missing StateView for player: ${client.sessionId}`)
-    syncInterestMap(view, this.state.players, player.x, player.z, client.sessionId)
+    syncInterestMap(view, this.state.players, player.x, player.z, client.sessionId,
+      (ship) => ship.minionLevel > 0 && ship.fleetId === client.sessionId)
     syncInterestMap(view, this.state.coins, player.x, player.z)
     syncInterestMap(view, this.state.chests, player.x, player.z)
     syncInterestMap(view, this.state.projectiles, player.x, player.z)
@@ -439,7 +475,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
 
   private updateLeaderboards(now: number): void {
     if (now < this.nextLeaderboardUpdate) return
-    const entries = [...this.state.players].map(([id, player]) => ({
+    const entries = [...this.state.players].filter(([, player]) => player.minionLevel === 0).map(([id, player]) => ({
       id, name: player.name, gold: player.gold,
     }))
     for (const client of this.clients) client.send('leaderboard_update', entries)
@@ -493,6 +529,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       do {
         id = `bot:${this.nextBotId++}`
       } while (this.state.players.has(id))
+      player.fleetId = id
       this.movementSpeeds.set(id, 0)
       this.state.players.set(id, player)
       this.bots.set(id, slot)
@@ -518,7 +555,12 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
   }
 
   private removePlayer(sessionId: string): void {
+    const ship = this.state.players.get(sessionId)
+    if (ship && ship.minionLevel === 0 && ship.fleetId === sessionId) {
+      for (const [id] of this.fleet.members(sessionId)) this.removePlayer(id)
+    }
     this.combat.removePlayer(sessionId)
+    this.fleet.remove(sessionId)
     this.fire.removePlayer(sessionId)
     this.movementInputs.delete(sessionId)
     this.movementSpeeds.delete(sessionId)
@@ -542,7 +584,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       ship: {
         x: target.x, z: target.z, angle: target.angle, scale: target.scale, stage: target.stage,
       },
-    }, impact.x, impact.z, [attackerId, targetId])
+    }, impact.x, impact.z, [attackerId, targetId, attacker.fleetId, target.fleetId])
     if (remainingHealth !== 0) return
     this.destroyPlayer(targetId)
   }
@@ -555,14 +597,16 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       targetId,
       destruction: Math.random() < 0.5 ? 'sinking' : 'explosion',
       ship: { x: target.x, z: target.z, angle: target.angle, scale: target.scale, stage: target.stage },
-    }, target.x, target.z, [targetId])
+    }, target.x, target.z, [targetId, target.fleetId])
     this.destroyPlayer(targetId)
   }
 
   private onLightningStrike(strike: { x: number, z: number, targetId: string | null }, now: number): void {
     if (strike.targetId !== null) this.fire.ignite(strike.targetId, now)
+    const fleetId = strike.targetId === null ? undefined : this.state.players.get(strike.targetId)?.fleetId
     this.broadcastNearby(
-      'lightning_strike', strike, strike.x, strike.z, strike.targetId === null ? [] : [strike.targetId],
+      'lightning_strike', strike, strike.x, strike.z,
+      strike.targetId === null ? [] : [strike.targetId, ...(fleetId ? [fleetId] : [])],
     )
   }
 
@@ -570,6 +614,10 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     const target = this.state.players.get(targetId)
     if (!target) throw new Error(`Destroyed player is missing: ${targetId}`)
     this.dropPlayerGold(target)
+    if (target.minionLevel > 0) {
+      this.removePlayer(targetId)
+      return
+    }
     const botSlot = this.bots.get(targetId)
     if (botSlot !== undefined) {
       this.removePlayer(targetId)

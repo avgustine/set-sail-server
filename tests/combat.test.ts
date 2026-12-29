@@ -76,6 +76,51 @@ test('a projectile hits the nearest chest or player, never both', () => {
   }
 })
 
+test('fleet cannonballs ignore allies and damage an enemy beyond them', () => {
+  // Arrange
+  const { players, projectiles, combat } = setup()
+  const owner = { ...player(), fleetId: 'owner' }
+  const ally = { ...player(0, -6), fleetId: 'owner' }
+  const enemy = { ...player(0, -12), fleetId: 'enemy' }
+  players.set('owner', owner)
+  players.set('ally', ally)
+  players.set('enemy', enemy)
+
+  // Act
+  const result = combat.fire('owner', 0)
+  combat.update(1)
+
+  // Assert
+  assert.equal(result, 'fired')
+  assert.equal(ally.health, 100)
+  assert.equal(enemy.health, 75)
+  assert.equal(projectiles.size, 0)
+})
+
+test('minion cannonballs pass through their owner and another allied minion', () => {
+  // Arrange
+  const { players, projectiles, combat } = setup()
+  const minion = { ...player(), fleetId: 'owner', minionLevel: 1 }
+  const owner = { ...player(0, -6), fleetId: 'owner' }
+  const ally = { ...player(0, -10), fleetId: 'owner', minionLevel: 1 }
+  const enemy = { ...player(0, -16), fleetId: 'enemy' }
+  players.set('minion', minion)
+  players.set('owner', owner)
+  players.set('ally', ally)
+  players.set('enemy', enemy)
+
+  // Act
+  const result = combat.fire('minion', 0)
+  combat.update(1)
+
+  // Assert
+  assert.equal(result, 'fired')
+  assert.equal(owner.health, 100)
+  assert.equal(ally.health, 100)
+  assert.equal(enemy.health, 75)
+  assert.equal(projectiles.size, 0)
+})
+
 test('projectiles expire at the configured map boundary without an impact', () => {
   const { players, projectiles, impacts, combat } = setup(20)
   players.set('a', { ...player(18, 0), angle: -Math.PI / 2 })

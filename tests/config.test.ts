@@ -145,6 +145,27 @@ test('ship stages require three ordered thresholds and valid speed and cannons',
     .ships.sailShip.stages[0]?.speed, 0)
 })
 
+test('basic minion price defaults to 50 and validates configured values', () => {
+  // Arrange
+  const config = loadGameConfig(undefined, null)
+  const withPrice = (basicMinionPrice: unknown) => ({
+    ...config, ships: { ...config.ships, sailShip: { ...config.ships.sailShip, basicMinionPrice } },
+  })
+  const invalidPrices = [-1, 1.5, Infinity, '50', Number.MAX_SAFE_INTEGER + 1]
+
+  // Act
+  const free = parseGameConfig(withPrice(0))
+  const custom = parseGameConfig(withPrice(25))
+
+  // Assert
+  assert.equal(config.ships.sailShip.basicMinionPrice, 50)
+  assert.equal(free.ships.sailShip.basicMinionPrice, 0)
+  assert.equal(custom.ships.sailShip.basicMinionPrice, 25)
+  for (const price of invalidPrices) {
+    assert.throws(() => parseGameConfig(withPrice(price)), /ships\.sailShip\.basicMinionPrice/)
+  }
+})
+
 test('weather config accepts named chances and rejects invalid entries', () => {
   const config = loadGameConfig(undefined, null)
   const weather = { wind: config.weather.wind, sunny: { chance: 0.85 }, fog: { chance: 0.15 } }

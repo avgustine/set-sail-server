@@ -1,6 +1,7 @@
 import { clampShipPosition, targetHeading, type MotionCommand } from '../movement.ts'
 import {
-  chestBox, EPSILON, movingCircleCollision, shipBox, sweep, type CircleObstacle, type CollisionShip, type Point,
+  chestBox, EPSILON, movingCircleCollision, sameFleet, shipBox, sweep,
+  type CircleObstacle, type CollisionShip, type Point,
 } from './geometry.ts'
 import { rotateShip } from './rotation.ts'
 
@@ -88,6 +89,7 @@ export function moveShips(
       const firstBox = shipBox(first.ship)
       for (let j = i + 1; j < moving.length; j++) {
         const second = moving[j]!
+        if (sameFleet(first.ship, second.ship)) continue
         const hit = sweep(firstBox, shipBox(second.ship),
           (first.dx - second.dx) * remaining, (first.dz - second.dz) * remaining)
         if (hit) consider({ ...hit, first, second })

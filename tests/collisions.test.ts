@@ -32,6 +32,22 @@ test('a fast ship stops at a chest and can reverse away', () => {
   assert.ok(Math.abs(ship.z - 5.3) < 2e-6)
 })
 
+test('allied ships can overlap and sail through each other', () => {
+  // Arrange
+  const first = { x: 0, z: 8, angle: 0, scale: 1, fleetId: 'owner' }
+  const second = { x: 0, z: 0, angle: 0, scale: 1, fleetId: 'owner' }
+  const players = new Map([['first', first], ['second', second]])
+  const command: MotionCommand = { movement: { forward: 1, turn: 0 }, speed: 12, turnSpeed: 2.4 }
+
+  // Act
+  moveShipsWithInertia(players, [], new Map([['first', command]]), 1, 120)
+  const allowed = isShipPositionFree({ ...first, z: 0 }, players.values(), [], 120)
+
+  // Assert
+  assert.ok(Math.abs(first.z + 4) < 1e-8)
+  assert.equal(allowed, true)
+})
+
 test('collisions remove blocked momentum and allow reversing away', () => {
   const ship = { x: 0, z: 5, angle: 0, scale: 1 }
   const command: MotionCommand = { movement: { forward: 0, turn: 0 }, speed: 10, turnSpeed: 2.4 }

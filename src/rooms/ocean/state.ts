@@ -2,6 +2,8 @@ import { schema, t } from '@colyseus/schema'
 
 export const Player = schema({
   name: t.string(),
+  fleetId: t.string(),
+  minionLevel: t.uint8(),
   x: t.number(),
   z: t.number(),
   angle: t.number(),
@@ -53,6 +55,12 @@ export const Island = schema({
   points: t.array(IslandPoint),
 })
 
+export const FleetSettings = schema({
+  basicMinionPrice: t.number(),
+  requiredGold: t.number(),
+  maxMinions: t.uint8(),
+})
+
 export const Hurricane = schema({
   x: t.number(),
   z: t.number(),
@@ -78,6 +86,7 @@ export const Weather = schema({
 export const OceanState = schema({
   worldSize: t.number(),
   mapSeed: t.uint32(),
+  fleetSettings: t.ref(FleetSettings),
   weather: t.ref(Weather),
   islands: t.map(Island),
   players: t.map(Player).view(),

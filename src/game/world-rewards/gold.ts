@@ -62,6 +62,7 @@ export function collectGold(
   chests: Iterable<Position>,
   scattering?: Pick<ReadonlyMap<string, ScatteringCoin>, 'has'>,
   circles: readonly CircleObstacle[] = [],
+  recipientFor?: (id: string, player: Collector) => Collector | undefined,
 ): string[] {
   const collected: string[] = []
   const obstacles = [...chests]
@@ -80,9 +81,11 @@ export function collectGold(
       }
     }
     if (winner) {
+      const recipient = recipientFor ? recipientFor(winnerId, winner) : winner
+      if (!recipient) continue
       if (!grantGold(
-        winner, 1,
-        [...players].filter(([id]) => id !== winnerId).map(([, player]) => player),
+        recipient, 1,
+        [...players.values()].filter((player) => player !== recipient),
         worldHalfSize, stages, obstacles, circles,
       )) continue
       coins.delete(coinId)

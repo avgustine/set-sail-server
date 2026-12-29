@@ -1,5 +1,5 @@
 import {
-  isShipPathClear, maxTurnShift, type CircleObstacle, type CollisionShip, type Point,
+  isShipPathClear, maxTurnShift, sameFleet, type CircleObstacle, type CollisionShip, type Point,
 } from './geometry.ts'
 import { findFreeTurnPosition } from './position.ts'
 
@@ -7,7 +7,7 @@ export function rotateShip(
   ship: CollisionShip, targetAngle: number, players: Iterable<CollisionShip>, chests: Iterable<Point>,
   worldHalfSize: number, circles: readonly CircleObstacle[] = [],
 ): void {
-  const otherShips = [...players].filter((other) => other !== ship)
+  const otherShips = [...players].filter((other) => other !== ship && !sameFleet(ship, other))
   const chestList = [...chests]
   const difference = Math.atan2(Math.sin(targetAngle - ship.angle), Math.cos(targetAngle - ship.angle))
   const steps = Math.ceil(Math.abs(difference) / 0.025)

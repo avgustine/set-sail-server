@@ -2,7 +2,7 @@ import { getWeapon } from './weapons.ts'
 import { getShipStage } from '../ship/stages.ts'
 import { CHEST_HALF_LENGTH, CHEST_HALF_WIDTH, type Chest } from '../world-rewards/chests.ts'
 import type { ShipStageConfig } from '../../game-config.ts'
-import { segmentCircleIntersectionTime, type CircleObstacle } from '../ship/collision/geometry.ts'
+import { sameFleet, segmentCircleIntersectionTime, type CircleObstacle } from '../ship/collision/geometry.ts'
 
 interface EntityMap<T> extends Iterable<[string, T]> {
   get(id: string): T | undefined
@@ -18,6 +18,8 @@ export interface CombatPlayer {
   gold: number
   scale: number
   weaponId: string
+  fleetId?: string
+  minionLevel?: number
 }
 
 export interface Projectile {
@@ -82,7 +84,7 @@ export function hasTargetAhead(
     )
   }
   for (const [otherId, other] of players) {
-    if (otherId !== id && other.health > 0 && targetIsReachable(
+    if (otherId !== id && !sameFleet(player, other) && other.health > 0 && targetIsReachable(
       other, SHIP_HALF_WIDTH * other.scale, SHIP_HALF_LENGTH * other.scale,
     )) return true
   }
@@ -115,7 +117,8 @@ export function createCombat(
     if (lastShot !== undefined && now - lastShot < weapon.cooldownMs) return 'cooldown'
 
     const stage = getShipStage(player.gold, stages)
-    for (let i = stage.cannons - 1; i >= 0; i--) {
+    const cannonCount = player.minionLevel ? 1 : stage.cannons
+    for (let i = cannonCount - 1; i >= 0; i--) {
       const offset = weapon.muzzleOffset * player.scale - i * 0.8
       const projectile = createProjectile()
       projectile.ownerId = ownerId
@@ -149,6 +152,8 @@ export function createCombat(
       let closestTime = Infinity
       for (const [targetId, target] of players) {
         if (targetId === projectile.ownerId || target.health <= 0) continue
+        const owner = players.get(projectile.ownerId)
+        if (owner && sameFleet(owner, target)) continue
         const time = intersectionTime(
           data.startX, data.startZ, endX, endZ, target,
           SHIP_HALF_WIDTH * target.scale, SHIP_HALF_LENGTH * target.scale, weapon.radius,

@@ -1,5 +1,6 @@
 import {
-  axes, chestBox, EPSILON, isShipPositionFree, shipBox, type Box, type CircleObstacle, type CollisionShip, type Point,
+  axes, chestBox, EPSILON, isShipPositionFree, sameFleet, shipBox,
+  type Box, type CircleObstacle, type CollisionShip, type Point,
 } from './geometry.ts'
 
 function corners(box: Box): Point[] {
@@ -60,7 +61,7 @@ function findPosition(
   const ship = shapes[0]!
   const isFree = (point: Point) => shapes.every((shape) =>
     isShipPositionFree(
-      { x: point.x, z: point.z, angle: shape.angle, scale: shape.scale },
+      { x: point.x, z: point.z, angle: shape.angle, scale: shape.scale, fleetId: shape.fleetId },
       others, chestList, worldHalfSize, circles,
     ),
   )
@@ -115,7 +116,7 @@ export function findFreePosition(
   ship: CollisionShip, players: Iterable<CollisionShip>, chests: Iterable<Point>, worldHalfSize: number,
   circles: readonly CircleObstacle[] = [],
 ): Point | undefined {
-  const others = [...players].filter((other) => other !== ship)
+  const others = [...players].filter((other) => other !== ship && !sameFleet(ship, other))
   return findPosition([ship], others, [...chests], worldHalfSize, circles)
 }
 
@@ -126,8 +127,8 @@ export function findFreeTurnPosition(
   // The correction must leave room for the original, intermediate and final angles.
   const shapes = [
     ship,
-    { x: ship.x, z: ship.z, angle: (ship.angle + targetAngle) / 2, scale: ship.scale },
-    { x: ship.x, z: ship.z, angle: targetAngle, scale: ship.scale },
+    { x: ship.x, z: ship.z, angle: (ship.angle + targetAngle) / 2, scale: ship.scale, fleetId: ship.fleetId },
+    { x: ship.x, z: ship.z, angle: targetAngle, scale: ship.scale, fleetId: ship.fleetId },
   ]
   return findPosition(shapes, players, chests, worldHalfSize, circles)
 }
