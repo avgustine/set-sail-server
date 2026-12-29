@@ -1,3 +1,5 @@
+import { clampPointToRoundedWorld } from '../world-boundary.ts'
+
 export interface MovementInput {
   forward: number
   turn: number
@@ -65,10 +67,10 @@ interface ShipPosition {
   scale: number
 }
 
-export function clampShipPosition(ship: Pick<ShipPosition, 'x' | 'z' | 'scale'>, worldHalfSize: number): void {
-  const limit = worldHalfSize - 2 * ship.scale
-  ship.x = Math.max(-limit, Math.min(limit, ship.x))
-  ship.z = Math.max(-limit, Math.min(limit, ship.z))
+export function clampShipPosition(ship: Pick<ShipPosition, 'x' | 'z' | 'scale'>, worldHalfSize: number, cornerRadiusPercent = 20): void {
+  const position = clampPointToRoundedWorld(ship.x, ship.z, worldHalfSize, cornerRadiusPercent)
+  ship.x = position.x
+  ship.z = position.z
 }
 
 export function readMovement(value: unknown): MovementInput | undefined {

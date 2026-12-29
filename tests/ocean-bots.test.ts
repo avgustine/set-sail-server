@@ -21,7 +21,7 @@ test('disabled bots do not spawn even when a count is configured', async (t) => 
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config, map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    goldCount: 0, weather: { wind: config.weather.wind, sunny: { chance: 1 } },
+    worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { wind: config.weather.wind, sunny: { chance: 1 } },
     chests: { ...config.chests, count: 0 },
     bots: { ...config.bots, enabled: false, count: 2, respawnSeconds: 0 },
   })
@@ -43,7 +43,7 @@ test('bots share the room, respawn after the configured delay and disappear with
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config, map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    goldCount: 0, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
+    worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
     chests: { ...config.chests, count: 0 },
     bots: { ...config.bots, enabled: true, count: 2, respawnSeconds: 0.8, botNames: ['Ares'] },
   })
@@ -146,7 +146,7 @@ test('bots collect coins and shoot ships and chests using the authoritative simu
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config, map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    goldCount: 0, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
+    worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
     chests: { ...config.chests, count: 0 },
     bots: { ...config.bots, enabled: true, count: 1, respawnSeconds: 1 },
   })
@@ -188,7 +188,7 @@ test('bots shoot other bots and are removed when the last human is destroyed', a
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config, map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    goldCount: 0, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
+    worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
     chests: { ...config.chests, count: 0 },
     bots: { ...config.bots, enabled: true, count: 2, respawnSeconds: 1 },
   })

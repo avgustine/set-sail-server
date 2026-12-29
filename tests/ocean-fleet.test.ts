@@ -4,7 +4,7 @@ import test from 'node:test'
 import { matchMaker } from '@colyseus/core'
 import { Client } from '@colyseus/sdk'
 import { loadGameConfig } from '../src/game-config.ts'
-import type { HireResult } from '../src/game/fleet/fleet.ts'
+import type { HireResult, UpgradeResult } from '../src/game/fleet/fleet.ts'
 import { OceanRoom } from '../src/rooms/ocean/ocean-room.ts'
 import { GoldCoin, Iceberg } from '../src/rooms/ocean/state.ts'
 import { createGameServer, listenGameServer } from '../src/server.ts'
@@ -25,7 +25,7 @@ test('fleet hiring is server-authoritative, visible and removed with its owner',
   const server = createGameServer({
     ...config,
     map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    goldCount: 0,
+      worldRewards: { ...config.worldRewards, goldCount: 0 },
     chests: { ...config.chests, count: 0 },
     bots: { ...config.bots, enabled: false, count: 0 },
     weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
@@ -75,10 +75,10 @@ test('fleet hiring is server-authoritative, visible and removed with its owner',
   const minionIds = hired.flatMap((result) => result.ok ? [result.minionId] : [])
   await waitFor(() => minionIds.every((id) => owner.state.players?.has(id) && observer.state.players?.has(id)),
     'minions on both clients')
-  await waitFor(() => owner.state.fleetSettings?.basicMinionPrice === 50 &&
+    await waitFor(() => owner.state.fleetSettings?.basicMinionPriceGold === 50 &&
     observer.state.fleetSettings?.maxMinions === 5, 'fleet settings on both clients')
   const fleetSettings = {
-    price: owner.state.fleetSettings.basicMinionPrice,
+      price: owner.state.fleetSettings.basicMinionPriceGold,
     requiredGold: owner.state.fleetSettings.requiredGold,
     maxMinions: owner.state.fleetSettings.maxMinions,
   }
@@ -116,7 +116,7 @@ test('fleet volleys, gold collection and fire damage use authoritative room rule
   const server = createGameServer({
     ...config,
     map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    goldCount: 0,
+      worldRewards: { ...config.worldRewards, goldCount: 0 },
     chests: { ...config.chests, count: 0 },
     bots: { ...config.bots, enabled: false, count: 0 },
     weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
@@ -220,7 +220,7 @@ test('destroying the owner removes the fleet without dropping extra minion gold'
   const server = createGameServer({
     ...config,
     map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    goldCount: 0,
+      worldRewards: { ...config.worldRewards, goldCount: 0 },
     chests: { ...config.chests, count: 0 },
     bots: { ...config.bots, enabled: false, count: 0 },
     weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
@@ -272,8 +272,8 @@ test('configured minion price is synchronized and charged by the server', async 
   const server = createGameServer({
     ...config,
     map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    goldCount: 0,
-    ships: { ...config.ships, sailShip: { ...config.ships.sailShip, basicMinionPrice: 25 } },
+      worldRewards: { ...config.worldRewards, goldCount: 0 },
+      ships: { ...config.ships, sailShip: { ...config.ships.sailShip, basicMinionPriceGold: 25 } },
     chests: { ...config.chests, count: 0 },
     bots: { ...config.bots, enabled: false, count: 0 },
     weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
@@ -300,14 +300,140 @@ test('configured minion price is synchronized and charged by the server', async 
 
   // Act
   owner.send('fleet_hire')
-  await waitFor(() => responses.length === 1 && owner.state?.fleetSettings?.basicMinionPrice === 25,
+    await waitFor(() => responses.length === 1 && owner.state?.fleetSettings?.basicMinionPriceGold === 25,
     'configured hire price')
   const result = responses[0]!
-  const displayedPrice = owner.state.fleetSettings.basicMinionPrice
+    const displayedPrice = owner.state.fleetSettings.basicMinionPriceGold
   const remainingGold = ownerShip.gold
 
   // Assert
   assert.equal(result.ok, true)
   assert.equal(displayedPrice, 25)
   assert.equal(remainingGold, 50)
+})
+
+test('fleet upgrades sync the class level cap and level minions in hire order', async (t) => {
+    // Arrange
+    t.mock.method(console, 'info', () => { })
+    const config = loadGameConfig(undefined, null)
+    const server = createGameServer({
+        ...config,
+        map: { ...config.map, islandsCount: 0, landCoverage: 0 },
+        worldRewards: { ...config.worldRewards, goldCount: 0 },
+        chests: { ...config.chests, count: 0 },
+        bots: { ...config.bots, enabled: false, count: 0 },
+        weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
+    })
+    await listenGameServer(server, 0, '127.0.0.1')
+    const address = server.transport.server?.address()
+    if (!address || typeof address === 'string') throw new Error('Missing test server address')
+    const client = new Client(`http://127.0.0.1:${address.port}`)
+    const owner = await client.joinOrCreate('ocean', { name: 'Owner' })
+    t.after(async () => {
+        await owner.leave()
+        await server.gracefullyShutdown(false)
+    })
+    const serverRoom = matchMaker.getLocalRoomById(owner.roomId)
+    if (!(serverRoom instanceof OceanRoom)) throw new Error('Missing ocean room')
+    const ownerShip = serverRoom.state.players.get(owner.sessionId)
+    if (!ownerShip) throw new Error('Missing owner ship')
+    ownerShip.stage = 2
+    ownerShip.scale = 1.6
+    ownerShip.health = ownerShip.maxHealth = 300
+    ownerShip.gold = 300
+    ownerShip.diamonds = 15
+    const hireResults: HireResult[] = []
+    const upgradeResults: UpgradeResult[] = []
+    owner.onMessage('fleet_hire_result', (result: HireResult) => { hireResults.push(result) })
+    owner.onMessage('fleet_upgrade_result', (result: UpgradeResult) => { upgradeResults.push(result) })
+    owner.onMessage('leaderboard_update', () => { })
+
+    // Act
+    const minionIds: string[] = []
+    for (let index = 0; index < 5; index++) {
+        const previousCount = hireResults.length
+        owner.send('fleet_hire')
+        await waitFor(() => hireResults.length > previousCount, 'hire result')
+        const result = hireResults.at(-1)!
+        if (!result.ok) throw new Error(`Unexpected hire rejection: ${result.reason}`)
+        minionIds.push(result.minionId)
+    }
+    await waitFor(() => owner.state?.fleetSettings?.minionUpgradePriceDiamonds === 5 &&
+        owner.state?.fleetSettings?.maxMinionLevel === config.ships.sailShip.stages.length,
+        'upgrade settings')
+    for (let index = 0; index < 4; index++) {
+        const previousCount = upgradeResults.length
+        owner.send('fleet_upgrade')
+        await waitFor(() => upgradeResults.length > previousCount, 'upgrade result')
+    }
+    await waitFor(() => minionIds.slice(0, 3).every((id) =>
+        owner.state?.players?.get(id)?.minionLevel === 2 && owner.state.players.get(id)?.health === 200),
+        'upgraded minion state')
+    // Assert
+    assert.deepEqual(upgradeResults.slice(0, 2), [
+        { ok: true, minionId: minionIds[0], level: 2 },
+        { ok: true, minionId: minionIds[1], level: 2 },
+    ])
+    assert.deepEqual(upgradeResults[2], { ok: true, minionId: minionIds[2], level: 2 })
+    assert.deepEqual(upgradeResults[3], { ok: false, reason: 'insufficient_diamonds' })
+    assert.equal(ownerShip.diamonds, 0)
+    assert.equal(serverRoom.state.players.get(minionIds[0]!)?.stage, 1)
+    assert.equal(serverRoom.state.players.get(minionIds[1]!)?.maxHealth, 200)
+    assert.equal(serverRoom.state.players.get(minionIds[1]!)?.health, 200)
+    assert.equal(owner.state?.players?.get(minionIds[1]!)?.health, 200)
+    assert.ok(minionIds.slice(0, 3).every((id) => owner.state?.players?.get(id)?.minionLevel === 2))
+    assert.equal(serverRoom['hasFullFleet'](owner.sessionId), true)
+})
+
+test('diamonds appear for a full level-one fleet and remain counted after fleet loss', async (t) => {
+    t.mock.method(console, 'info', () => { })
+    const config = loadGameConfig(undefined, null)
+    const server = createGameServer({
+        ...config,
+        worldRewards: { goldCount: 0, diamondCount: 2, diamondRespawnSeconds: 10 },
+        map: { ...config.map, islandsCount: 0, landCoverage: 0 },
+        chests: { ...config.chests, count: 0 },
+        bots: { ...config.bots, enabled: false, count: 0 },
+        weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
+    })
+    await listenGameServer(server, 0, '127.0.0.1')
+    const address = server.transport.server?.address()
+    if (!address || typeof address === 'string') throw new Error('Missing test server address')
+    const client = new Client(`http://127.0.0.1:${address.port}`)
+    const owner = await client.joinOrCreate('ocean', { name: 'Owner' })
+    t.after(async () => { await owner.leave(); await server.gracefullyShutdown(false) })
+    const serverRoom = matchMaker.getLocalRoomById(owner.roomId)
+    if (!(serverRoom instanceof OceanRoom)) throw new Error('Missing ocean room')
+    const ownerShip = serverRoom.state.players.get(owner.sessionId)
+    if (!ownerShip) throw new Error('Missing owner ship')
+    ownerShip.stage = 2
+    ownerShip.scale = 1.6
+    ownerShip.health = ownerShip.maxHealth = 300
+    ownerShip.gold = 300
+    const results: HireResult[] = []
+    owner.onMessage('fleet_hire_result', (result: HireResult) => { results.push(result) })
+
+    for (let index = 0; index < 5; index++) {
+        owner.send('fleet_hire')
+        await waitFor(() => results.length === index + 1, `minion ${index + 1} hired`)
+    }
+    await waitFor(() => owner.state.diamonds?.size === 2 && serverRoom.state.diamonds.size === 2,
+        'diamonds visible to full fleet')
+    for (const diamond of serverRoom.state.diamonds.values()) {
+        diamond.x = ownerShip.x
+        diamond.z = ownerShip.z
+    }
+    await waitFor(() => ownerShip.diamonds >= 1, 'diamond collected')
+    const diamondsAfterCollection = ownerShip.diamonds
+    const minionId = [...serverRoom.state.players].find(([id, ship]) =>
+        id !== owner.sessionId && ship.fleetId === owner.sessionId && ship.minionLevel === 1,
+    )?.[0]
+    if (!minionId) throw new Error('Missing fleet minion')
+    serverRoom.state.players.delete(minionId)
+    await waitFor(() => serverRoom.state.diamonds.size === 0 && owner.state.diamonds?.size === 0,
+        'diamonds hidden after fleet loss')
+
+    assert.equal(diamondsAfterCollection >= 1, true)
+    assert.equal(ownerShip.diamonds >= 1, true)
+    assert.equal(serverRoom.state.diamonds.size, 0)
 })

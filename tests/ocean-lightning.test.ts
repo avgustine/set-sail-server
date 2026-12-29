@@ -20,7 +20,7 @@ test('lightning and fatal burning are shared with clients without a projectile a
   t.mock.method(console, 'info', () => {})
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
-    ...config, goldCount: 0, weather: { wind: config.weather.wind, thunderstorm: { chance: 1 } },
+    ...config, worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { wind: config.weather.wind, thunderstorm: { chance: 1 } },
     events: {
       hurricane: { ...config.events.hurricane, count: 0 },
       iceberg: { ...config.events.iceberg, count: 0 },

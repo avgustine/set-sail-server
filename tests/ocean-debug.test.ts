@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { matchMaker } from '@colyseus/core'
 import { Client } from '@colyseus/sdk'
+import { shipCollisionRadius } from '../src/game/events/icebergs.ts'
 import { loadGameConfig } from '../src/game-config.ts'
 import { isShipPositionFree } from '../src/game/ship/collision/geometry.ts'
 import { OceanRoom } from '../src/rooms/ocean/ocean-room.ts'
@@ -23,7 +24,7 @@ for (const debug of [false, true]) {
     t.mock.method(console, 'info', () => {})
     const config = loadGameConfig(undefined, null)
     const server = createGameServer({
-      ...config, goldCount: 0, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
+      ...config, worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
       events: {
         hurricane: { ...config.events.hurricane, count: 0 },
         iceberg: { ...config.events.iceberg, count: 0 },
@@ -111,7 +112,7 @@ test('debug wind switches between calm and maximum configured wind for all clien
   const wind = { ...config.weather.wind, chance: 0 }
   wind.strategy = ['sw', 'ne']
   const server = createGameServer({
-    ...config, goldCount: 0, weather: { ...config.weather, wind, sunny: { chance: 1 } },
+    ...config, worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { ...config.weather, wind, sunny: { chance: 1 } },
     chests: { ...config.chests, count: 0 },
   }, true)
   await listenGameServer(server, 0, '127.0.0.1')
@@ -147,7 +148,7 @@ test('debug hurricane follows the requester, is shared and can be replaced', asy
   t.mock.method(console, 'info', () => {})
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
-    ...config, goldCount: 0,
+    ...config, worldRewards: { ...config.worldRewards, goldCount: 0 },
     weather: { wind: { ...config.weather.wind, chance: 0 }, rain: { chance: 1 } },
     events: {
       hurricane: { count: 2, rarity: 1, categoryUpTo: 5 },
@@ -258,7 +259,7 @@ test('debug teleport moves only the requesting ship safely and synchronizes all 
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config, map: { ...config.map, size: 240, islandsCount: 0, landCoverage: 0 },
-    goldCount: 0, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
+    worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
     ships: { ...config.ships, sailShip: { ...config.ships.sailShip, windResponse: 0 } },
     chests: { ...config.chests, count: 0 },
   }, true)
@@ -292,7 +293,7 @@ test('debug teleport moves only the requesting ship safely and synchronizes all 
   assert.equal(rejected[0].reason, 'invalid_direction')
   assert.equal(events.length, 0)
 
-  const limit = room.state.worldSize / 2 - 2 * ship.scale
+  const limit = room.state.worldSize / 2 - shipCollisionRadius(ship.scale)
   const otherPosition = { x: other.x, z: other.z }
   target.send('move', { forward: 1, turn: 0 })
   await delay(200)
@@ -304,11 +305,12 @@ test('debug teleport moves only the requesting ship safely and synchronizes all 
     await waitFor(() => events.length === count && seen.length === count, `${direction} teleport`)
     assert.deepEqual(events.at(-1), { targetId: target.sessionId, x, z })
     assert.deepEqual(seen.at(-1), events.at(-1))
-    assert.deepEqual([ship.x, ship.z], [x, z])
-    assert.deepEqual([observer.state.players.get(target.sessionId)?.x, observer.state.players.get(target.sessionId)?.z], [x, z])
+    assert.ok(Math.abs(ship.x - x) < 1e-5 && Math.abs(ship.z - z) < 1e-5)
+    assert.ok(Math.abs(observer.state.players.get(target.sessionId)!.x - x) < 1e-5 &&
+      Math.abs(observer.state.players.get(target.sessionId)!.z - z) < 1e-5)
   }
   await delay(150)
-  assert.deepEqual([ship.x, ship.z], [-limit, 0])
+  assert.ok(Math.abs(ship.x + limit) < 1e-5 && Math.abs(ship.z) < 1e-5)
   assert.deepEqual([other.x, other.z], [otherPosition.x, otherPosition.z])
 
   const chest = new Chest()

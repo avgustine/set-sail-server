@@ -1,6 +1,7 @@
 import { findFreePosition } from '../ship/collision/position.ts'
 import type { CircleObstacle } from '../ship/collision/geometry.ts'
 import { isPathOnWater, isPointOnWater } from '../world-generation/islands.ts'
+import { clampPointToRoundedWorld, isPointInsideRoundedWorld } from '../world-boundary.ts'
 import { getShipStage } from '../ship/stages.ts'
 import type { ShipStageConfig } from '../../game-config.ts'
 
@@ -37,12 +38,14 @@ export function getDeathGoldDropCount(gold: number): number {
 export function grantGold(
   player: Collector, amount: number, others: Iterable<Collector>, worldHalfSize: number,
   stages: readonly ShipStageConfig[], chests: Iterable<Position>, circles: readonly CircleObstacle[] = [],
+  cornerRadiusPercent = 20,
 ): boolean {
   if (!Number.isSafeInteger(amount) || amount <= 0) throw new RangeError('Gold amount must be a positive safe integer')
   const gold = player.gold + amount
   const stage = getShipStage(gold, stages)
   const position = stage.index === player.stage ? undefined : findFreePosition(
-    { x: player.x, z: player.z, angle: player.angle, scale: stage.scale }, others, chests, worldHalfSize, circles,
+    { x: player.x, z: player.z, angle: player.angle, scale: stage.scale }, others, chests, worldHalfSize,
+    circles, cornerRadiusPercent,
   )
   if (stage.index !== player.stage && !position) return false
   player.gold = gold
@@ -63,6 +66,7 @@ export function collectGold(
   scattering?: Pick<ReadonlyMap<string, ScatteringCoin>, 'has'>,
   circles: readonly CircleObstacle[] = [],
   recipientFor?: (id: string, player: Collector) => Collector | undefined,
+  cornerRadiusPercent = 20,
 ): string[] {
   const collected: string[] = []
   const obstacles = [...chests]
@@ -86,7 +90,7 @@ export function collectGold(
       if (!grantGold(
         recipient, 1,
         [...players.values()].filter((player) => player !== recipient),
-        worldHalfSize, stages, obstacles, circles,
+        worldHalfSize, stages, obstacles, circles, cornerRadiusPercent,
       )) continue
       coins.delete(coinId)
       collected.push(coinId)
@@ -97,21 +101,25 @@ export function collectGold(
 
 export function createGoldDrops(
   x: number, z: number, worldHalfSize: number, rewardMin: number, rewardMax: number,
-  random: () => number = Math.random, circles: readonly CircleObstacle[] = [],
+  random: () => number = Math.random, circles: readonly CircleObstacle[] = [], cornerRadiusPercent = 20,
 ): ScatteringCoin[] {
   const count = rewardMin + Math.floor(random() * (rewardMax - rewardMin + 1))
   const rotation = random() * Math.PI * 2
   const limit = worldHalfSize - 0.55
+  const start = clampPointToRoundedWorld(x, z, worldHalfSize, cornerRadiusPercent, 0.55)
   return Array.from({ length: count }, (_, i) => {
     const angle = rotation + i * Math.PI * 2 / count
     const radius = 2.2 + random()
-    const candidate = {
+    const squareCandidate = {
       x: Math.max(-limit, Math.min(limit, x + Math.cos(angle) * radius)),
       z: Math.max(-limit, Math.min(limit, z + Math.sin(angle) * radius)),
     }
-    const end = isPathOnWater({ x, z }, candidate, circles, 0.25) ? candidate : { x, z }
+    const candidate = clampPointToRoundedWorld(
+      squareCandidate.x, squareCandidate.z, worldHalfSize, cornerRadiusPercent, 0.55,
+    )
+    const end = isPathOnWater(start, candidate, circles, 0.25) ? candidate : start
     return {
-      startX: x, startZ: z,
+      startX: start.x, startZ: start.z,
       endX: end.x,
       endZ: end.z,
       elapsed: 0,
@@ -139,13 +147,15 @@ export function findGoldSpawn(
   worldHalfSize: number,
   random: () => number = Math.random,
   circles: readonly CircleObstacle[] = [],
+  cornerRadiusPercent = 20,
 ): Position | undefined {
   const positions = Array.from(players)
   const spawnLimit = worldHalfSize - 2
   for (let attempt = 0; attempt < 1000; attempt++) {
     const x = (random() * 2 - 1) * spawnLimit
     const z = (random() * 2 - 1) * spawnLimit
-    if (isPointOnWater(x, z, circles, 0.55) &&
+    if (isPointInsideRoundedWorld(x, z, worldHalfSize, cornerRadiusPercent, 0.55) &&
+      isPointOnWater(x, z, circles, 0.55) &&
       positions.every((player) => Math.hypot(player.x - x, player.z - z) >= SPAWN_DISTANCE)) {
       return { x, z }
     }

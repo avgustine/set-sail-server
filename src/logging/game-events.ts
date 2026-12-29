@@ -31,6 +31,24 @@ export function logPlayerConnected(event: PlayerConnected): void {
   console.info(JSON.stringify({ timestamp: new Date().toISOString(), event: 'player.connected', ...event }))
 }
 
+export function logServerPlayerJoined(roomId: string): void {
+  console.info(JSON.stringify({
+    timestamp: new Date().toISOString(),
+    event: 'server.player_joined',
+    roomId,
+    message: 'We have a player, generating map and warming up',
+  }))
+}
+
+export function logServerEmpty(roomId: string): void {
+  console.info(JSON.stringify({
+    timestamp: new Date().toISOString(),
+    event: 'server.empty',
+    roomId,
+    message: 'server empty, cleaning up',
+  }))
+}
+
 export function logPlayerHit(event: PlayerHit): void {
   console.info(JSON.stringify({ timestamp: new Date().toISOString(), event: 'player.hit', ...event }))
 }

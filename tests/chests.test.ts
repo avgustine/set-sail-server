@@ -3,6 +3,7 @@ import test from 'node:test'
 import { createChestSystem } from '../src/game/world-rewards/chests.ts'
 import { collectGold, createGoldDrops, updateGoldDrops } from '../src/game/world-rewards/gold.ts'
 import { loadGameConfig } from '../src/game-config.ts'
+import { isPointInsideRoundedWorld } from '../src/game/world-boundary.ts'
 
 const stages = loadGameConfig(undefined, null).ships.sailShip.stages
 
@@ -76,6 +77,30 @@ test('a chest can spawn away from a player on the smallest configured map', () =
   const chest = chests.get('0')
   assert.ok(chest)
   assert.ok(Math.hypot(chest.x, chest.z) >= 7)
+})
+
+test('chest spawns retry when random coordinates fall beyond a rounded corner', (t) => {
+  // Arrange
+  t.mock.method(console, 'error', () => { })
+  const chests = new Map<string, { x: number, z: number, hits: number }>()
+  let value = 1
+  const system = createChestSystem(
+    chests, () => [], 1, 1, 20, () => ({ x: 0, z: 0, hits: 0 }), () => { }, () => value, [], 20,
+  )
+
+  // Act
+  system.update(0)
+  const rejectedCorner = chests.size
+  value = 0.75
+  system.update(1000)
+  const chest = chests.get('0')
+
+  // Assert
+  assert.equal(rejectedCorner, 0)
+  assert.ok(chest)
+  assert.equal(isPointInsideRoundedWorld(
+    chest.x, chest.z, 20, 20, Math.hypot(0.9, 0.7),
+  ), true)
 })
 
 test('dropped coins scatter within map bounds and cannot be collected during scatter', () => {

@@ -3,13 +3,19 @@
     "generation": "random",
     "size": 400,
     "islandsCount": 2,
-    "landCoverage": 0.3
+    "landCoverage": 0.3,
+    "cornerRadiusPercent": 20
   },
-  "goldCount": 50,
+  "worldRewards": {
+    "goldCount": 50,
+    "diamondCount": 10,
+    "diamondRespawnSeconds": 10
+  },
   "ships": {
     "sailShip": {
       "windResponse": 1,
-      "basicMinionPrice": 50,
+      "basicMinionPriceGold": 50,
+      "minionUpgradePriceDiamonds": 5,
       "stages": [
         { "goldRequired": 0, "speed": 11, "acceleration": 11, "deceleration": 8, "turnSpeed": 2.4, "cannons": 1 },
         { "goldRequired": 25, "speed": 10, "acceleration": 5, "deceleration": 4, "turnSpeed": 1.8, "cannons": 2 },

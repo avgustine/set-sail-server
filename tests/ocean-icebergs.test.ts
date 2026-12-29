@@ -24,7 +24,7 @@ test('iceberg impact pushes only out of contact, slows without stopping, and dea
   const server = createGameServer({
     ...config,
     map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    goldCount: 0,
+    worldRewards: { ...config.worldRewards, goldCount: 0 },
     bots: { ...config.bots, enabled: false, count: 0 },
     chests: { ...config.chests, count: 0 },
     events: { ...config.events, iceberg: { ...config.events.iceberg, count: 0 } },

@@ -4,6 +4,7 @@ import {
   clampShipPosition, getWindVelocity, readMovement, targetHeading, updateSpeed,
 } from '../src/game/ship/movement.ts'
 import { loadGameConfig } from '../src/game-config.ts'
+import { isPointInsideRoundedWorld } from '../src/game/world-boundary.ts'
 
 test('movement validates input and rejects invalid angles and speeds', () => {
   assert.deepEqual(readMovement({ forward: 1, turn: -1 }), { forward: 1, turn: -1 })
@@ -22,12 +23,12 @@ test('movement validates input and rejects invalid angles and speeds', () => {
 test('ship position stays inside the world at every scale', () => {
   const ship = { x: -120, z: 117, scale: 1 }
   clampShipPosition(ship, 120)
-  assert.equal(ship.x, -118)
+  assert.equal(isPointInsideRoundedWorld(ship.x, ship.z, 120, 20), true)
   ship.scale = 1.6
   clampShipPosition(ship, 120)
-  assert.equal(ship.z, 116.8)
+  assert.equal(isPointInsideRoundedWorld(ship.x, ship.z, 120, 20), true)
   clampShipPosition(ship, 20)
-  assert.equal(ship.z, 16.8)
+  assert.equal(isPointInsideRoundedWorld(ship.x, ship.z, 20, 20), true)
 })
 
 test('ship speed accelerates, coasts to a stop and brakes before reversing', () => {

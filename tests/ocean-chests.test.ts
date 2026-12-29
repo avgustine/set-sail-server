@@ -19,7 +19,8 @@ async function waitFor(predicate: () => boolean, description: string): Promise<v
 test('clients share chest hits, drops and delayed respawn', { timeout: 20000 }, async (t) => {
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
-    ...config, map: { ...config.map, islandsCount: 0, landCoverage: 0 }, goldCount: 2,
+    ...config, map: { ...config.map, islandsCount: 0, landCoverage: 0 },
+    worldRewards: { ...config.worldRewards, goldCount: 2 },
     weather: { ...config.weather, wind: { ...config.weather.wind, chance: 0 } },
     chests: { count: 1, respawnSeconds: 2, rewardMin: 3, rewardMax: 3 },
   })

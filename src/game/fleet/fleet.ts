@@ -11,6 +11,7 @@ export interface FleetShip extends CollisionShip {
   fleetId: string
   minionLevel: number
   gold: number
+    diamonds: number
   health: number
   maxHealth: number
   stage: number
@@ -29,13 +30,17 @@ export type HireResult =
   | { ok: true, minionId: string }
   | { ok: false, reason: 'unavailable' | 'stage_required' | 'insufficient_gold' | 'fleet_full' | 'no_space' }
 
+export type UpgradeResult =
+    | { ok: true, minionId: string, level: number }
+    | { ok: false, reason: 'unavailable' | 'fleet_incomplete' | 'insufficient_diamonds' | 'max_level' }
+
 export const MAX_MINIONS = 5
 const MAX_SPAWN_DISTANCE = 20
 const lateralOffsets = [0, -4, 4, -8, 8] as const
 
 export function findFleetSpawn(
   owner: FleetShip, ship: FleetShip, index: number, players: Iterable<FleetShip>, chests: Iterable<Point>,
-  worldHalfSize: number, obstacles: readonly CircleObstacle[],
+    worldHalfSize: number, obstacles: readonly CircleObstacle[], cornerRadiusPercent = 20,
 ): Point | undefined {
   const others = [...players]
   const chestList = [...chests]
@@ -46,12 +51,14 @@ export function findFleetSpawn(
   for (const extraDistance of [0, 4, 8]) {
     const distance = Math.max(6, owner.scale * 2.6 + 3) + extraDistance
     const side = lateralOffsets[index % lateralOffsets.length]!
-    const desired = {
-      ...ship,
+      const desired = {
       x: owner.x + backwardX * distance + sideX * side,
       z: owner.z + backwardZ * distance + sideZ * side,
+          angle: ship.angle,
+          scale: ship.scale,
+          fleetId: ship.fleetId,
     }
-    const position = findFreePosition(desired, others, chestList, worldHalfSize, obstacles)
+      const position = findFreePosition(desired, others, chestList, worldHalfSize, obstacles, cornerRadiusPercent)
     if (!position) continue
     const dx = position.x - owner.x
     const dz = position.z - owner.z
@@ -65,7 +72,9 @@ export function createFleetSystem<Ship extends FleetShip>(options: {
   createShip: () => Ship
   stages: readonly ShipStageConfig[]
   price: number
+    upgradePriceDiamonds: number
   worldHalfSize: number
+    cornerRadiusPercent?: number
   chests: () => Iterable<Point>
   obstacles: () => readonly CircleObstacle[]
   onSpawn: (id: string) => void
@@ -100,6 +109,7 @@ export function createFleetSystem<Ship extends FleetShip>(options: {
     ship.minionLevel = 1
     ship.angle = owner.angle
     ship.gold = 0
+      ship.diamonds = 0
     ship.stage = stage.index
     ship.scale = stage.scale
     ship.maxHealth = stage.maxHealth
@@ -109,7 +119,7 @@ export function createFleetSystem<Ship extends FleetShip>(options: {
     ship.weaponId = owner.weaponId
     const position = findFleetSpawn(
       owner, ship, currentMembers.length, options.players.values(), options.chests(),
-      options.worldHalfSize, options.obstacles(),
+        options.worldHalfSize, options.obstacles(), options.cornerRadiusPercent,
     )
     if (!position) return { ok: false, reason: 'no_space' }
     ship.x = position.x
@@ -124,6 +134,35 @@ export function createFleetSystem<Ship extends FleetShip>(options: {
     return { ok: true, minionId: id }
   }
 
+    function upgrade(ownerId: string): UpgradeResult {
+        const owner = options.players.get(ownerId)
+        if (!owner || owner.health <= 0 || owner.minionLevel > 0 || owner.fleetId !== ownerId) {
+            return { ok: false, reason: 'unavailable' }
+        }
+        const currentMembers = members(ownerId).filter(([, ship]) => ship.health > 0)
+        if (currentMembers.length < MAX_MINIONS) return { ok: false, reason: 'fleet_incomplete' }
+        const candidate = currentMembers
+            .filter(([, ship]) => ship.minionLevel < options.stages.length)
+            .reduce<[string, Ship] | undefined>((lowest, member) =>
+                !lowest || member[1].minionLevel < lowest[1].minionLevel ? member : lowest, undefined)
+        if (!candidate) return { ok: false, reason: 'max_level' }
+        if (owner.diamonds < options.upgradePriceDiamonds) {
+            return { ok: false, reason: 'insufficient_diamonds' }
+        }
+
+        const [minionId, minion] = candidate
+        const stageConfig = options.stages[minion.minionLevel]
+        if (!stageConfig) return { ok: false, reason: 'max_level' }
+        const stage = getShipStage(stageConfig.goldRequired, options.stages)
+        minion.minionLevel = stage.index + 1
+        minion.stage = stage.index
+        minion.scale = stage.scale
+        minion.maxHealth = stage.maxHealth
+        minion.health = minion.maxHealth
+        owner.diamonds -= options.upgradePriceDiamonds
+        return { ok: true, minionId, level: minion.minionLevel }
+    }
+
   function movement(id: string, now: number): MovementInput {
     const ship = options.players.get(id)
     const owner = ship && options.players.get(ship.fleetId)
@@ -134,6 +173,7 @@ export function createFleetSystem<Ship extends FleetShip>(options: {
       options.worldHalfSize - 2 * ship.scale, () => {
         const position = findFleetSpawn(
           owner, ship, index, options.players.values(), options.chests(), options.worldHalfSize, obstacles,
+            options.cornerRadiusPercent,
         )
         if (!position) return false
         const previous = { x: ship.x, z: ship.z }
@@ -144,5 +184,5 @@ export function createFleetSystem<Ship extends FleetShip>(options: {
       })
   }
 
-  return { hire, members, movement, remove: (id: string) => { navigation.remove(id) } }
+    return { hire, upgrade, members, movement, remove: (id: string) => { navigation.remove(id) } }
 }

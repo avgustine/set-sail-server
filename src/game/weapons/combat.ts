@@ -117,7 +117,8 @@ export function createCombat(
     if (lastShot !== undefined && now - lastShot < weapon.cooldownMs) return 'cooldown'
 
     const stage = getShipStage(player.gold, stages)
-    const cannonCount = player.minionLevel ? 1 : stage.cannons
+    const minionStage = player.minionLevel ? stages[player.minionLevel - 1] : undefined
+    const cannonCount = minionStage?.cannons ?? stage.cannons
     for (let i = cannonCount - 1; i >= 0; i--) {
       const offset = weapon.muzzleOffset * player.scale - i * 0.8
       const projectile = createProjectile()

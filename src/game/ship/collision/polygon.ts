@@ -1,6 +1,173 @@
-import type { CircleObstacle, Point } from './geometry.ts'
+import type { Box, CircleObstacle, Point } from './geometry.ts'
 
 const EPSILON = 1e-8
+type Triangle = readonly [Point, Point, Point]
+const triangulations = new WeakMap<CircleObstacle, readonly Triangle[] | null>()
+
+function cross(first: Point, second: Point, third: Point): number {
+    return (second.x - first.x) * (third.z - first.z) - (second.z - first.z) * (third.x - first.x)
+}
+
+function triangulate(obstacle: CircleObstacle): readonly Triangle[] | undefined {
+    const cached = triangulations.get(obstacle)
+    if (cached !== undefined) return cached ?? undefined
+    const vertices = obstacle.points
+    if (!vertices || vertices.length < 3) {
+        triangulations.set(obstacle, null)
+        return undefined
+    }
+    let area = 0
+    for (let index = 0; index < vertices.length; index++) {
+        const current = vertices[index]!
+        const next = vertices[(index + 1) % vertices.length]!
+        area += current.x * next.z - next.x * current.z
+    }
+    const orientation = Math.sign(area)
+    if (!orientation) {
+        triangulations.set(obstacle, null)
+        return undefined
+    }
+    const remaining = vertices.map((_, index) => index)
+    const triangles: Triangle[] = []
+    function insideTriangle(point: Point, first: Point, second: Point, third: Point): boolean {
+        return cross(first, second, point) * orientation > EPSILON &&
+            cross(second, third, point) * orientation > EPSILON &&
+            cross(third, first, point) * orientation > EPSILON
+    }
+    while (remaining.length > 3) {
+        let clipped = false
+        for (let position = 0; position < remaining.length; position++) {
+            const previous = remaining[(position + remaining.length - 1) % remaining.length]!
+            const current = remaining[position]!
+            const next = remaining[(position + 1) % remaining.length]!
+            const first = vertices[previous]!
+            const second = vertices[current]!
+            const third = vertices[next]!
+            if (cross(first, second, third) * orientation <= EPSILON) continue
+            if (remaining.some((index) => index !== previous && index !== current && index !== next &&
+                insideTriangle(vertices[index]!, first, second, third))) continue
+            triangles.push([first, second, third])
+            remaining.splice(position, 1)
+            clipped = true
+            break
+        }
+        if (!clipped) {
+            triangulations.set(obstacle, null)
+            return undefined
+        }
+    }
+    triangles.push([vertices[remaining[0]!]!, vertices[remaining[1]!]!, vertices[remaining[2]!]!])
+    triangulations.set(obstacle, triangles)
+    return triangles
+}
+
+function boxAxes(box: Box): [Point, Point] {
+    const sin = Math.sin(box.angle)
+    const cos = Math.cos(box.angle)
+    return [{ x: cos, z: -sin }, { x: sin, z: cos }]
+}
+
+function dot(first: Point, second: Point): number {
+    return first.x * second.x + first.z * second.z
+}
+
+function boxRadius(box: Box, axis: Point): number {
+    const [width, length] = boxAxes(box)
+    return box.halfWidth * Math.abs(dot(width, axis)) + box.halfLength * Math.abs(dot(length, axis))
+}
+
+function triangleAxes(triangle: Triangle): Point[] {
+    return triangle.map((first, index) => {
+        const second = triangle[(index + 1) % triangle.length]!
+        const dx = second.x - first.x
+        const dz = second.z - first.z
+        const length = Math.hypot(dx, dz)
+        return { x: -dz / length, z: dx / length }
+    })
+}
+
+function boxTouchesTriangle(box: Box, triangle: Triangle): boolean {
+    const axes = [...boxAxes(box), ...triangleAxes(triangle)]
+    return axes.every((axis) => {
+        const center = dot(box, axis)
+        const extent = boxRadius(box, axis)
+        const projections = triangle.map((point) => dot(point, axis))
+        return center + extent > Math.min(...projections) + EPSILON &&
+            center - extent < Math.max(...projections) - EPSILON
+    })
+}
+
+export function boxTouchesPolygon(box: Box, obstacle: CircleObstacle): boolean {
+    const triangles = triangulate(obstacle)
+    if (!triangles) {
+        return pointTouchesPolygon(box, obstacle, Math.hypot(box.halfWidth, box.halfLength))
+    }
+    const localBox = { ...box, x: box.x - obstacle.x, z: box.z - obstacle.z }
+    return triangles.some((triangle) => boxTouchesTriangle(localBox, triangle))
+}
+
+function sweepBoxTriangle(
+    box: Box, dx: number, dz: number, triangle: Triangle,
+): { time: number, normal: Point } | undefined {
+    const axes = [...boxAxes(box), ...triangleAxes(triangle)]
+    let entry = -Infinity
+    let exit = Infinity
+    let normal: Point | undefined
+    let shallowestOverlap = Infinity
+    let overlapNormal: Point | undefined
+    let overlapsInitially = true
+    for (const axis of axes) {
+        const center = dot(box, axis)
+        const extent = boxRadius(box, axis)
+        const projections = triangle.map((point) => dot(point, axis))
+        const minimum = Math.min(...projections)
+        const maximum = Math.max(...projections)
+        const low = center - extent
+        const high = center + extent
+        const velocity = dx * axis.x + dz * axis.z
+        const overlap = Math.min(high, maximum) - Math.max(low, minimum)
+        if (overlap <= EPSILON) overlapsInitially = false
+        if (overlap < shallowestOverlap) {
+            shallowestOverlap = overlap
+            const triangleCenter = (minimum + maximum) / 2
+            overlapNormal = triangleCenter >= center ? axis : { x: -axis.x, z: -axis.z }
+        }
+        if (Math.abs(velocity) <= EPSILON) {
+            if (high <= minimum + EPSILON || low >= maximum - EPSILON) return undefined
+            continue
+        }
+        const firstTime = (minimum - high) / velocity
+        const secondTime = (maximum - low) / velocity
+        const axisEntry = Math.min(firstTime, secondTime)
+        const axisExit = Math.max(firstTime, secondTime)
+        if (axisEntry > entry) {
+            entry = axisEntry
+            normal = velocity > 0 ? axis : { x: -axis.x, z: -axis.z }
+        }
+        exit = Math.min(exit, axisExit)
+        if (entry > exit + EPSILON) return undefined
+    }
+    if (overlapsInitially) {
+        if (!overlapNormal || dx * overlapNormal.x + dz * overlapNormal.z <= EPSILON) return undefined
+        return { time: 0, normal: overlapNormal }
+    }
+    if (!normal || exit < -EPSILON || entry < -EPSILON || entry > 1 + EPSILON) return undefined
+    return { time: Math.max(0, entry), normal }
+}
+
+export function sweepBoxPolygon(
+    box: Box, dx: number, dz: number, obstacle: CircleObstacle,
+): { time: number, normal: Point } | undefined {
+    const triangles = triangulate(obstacle)
+    if (!triangles) return sweepPolygon(box, dx, dz, obstacle, Math.hypot(box.halfWidth, box.halfLength))
+    const localBox = { ...box, x: box.x - obstacle.x, z: box.z - obstacle.z }
+    let earliest: { time: number, normal: Point } | undefined
+    for (const triangle of triangles) {
+        const hit = sweepBoxTriangle(localBox, dx, dz, triangle)
+        if (hit && (!earliest || hit.time < earliest.time)) earliest = hit
+    }
+    return earliest
+}
 
 function nearestOnSegment(point: Point, start: Point, end: Point): Point {
   const dx = end.x - start.x

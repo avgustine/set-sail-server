@@ -258,7 +258,7 @@ test('a concave island keeps its bay navigable while blocking passage through la
   assert.equal(islandIsWater, false)
   assert.equal(pathIntoBayIsClear, true)
   assert.equal(pathAcrossLandIsClear, false)
-  assert.ok(ship.x > 2.7 && ship.x < 3)
+  assert.ok(ship.x > 2.5 && ship.x < 2.7)
   assert.ok(isShipPositionFree(ship, players.values(), [], 50, [island]))
 })
 

@@ -18,21 +18,21 @@ test('bot spawns sample the entire map and reject occupied positions', () => {
     const value = values.shift()
     assert.notEqual(value, undefined)
     return value
-  })
+  }, [], 0)
   assert.deepEqual(position, { x: -59, z: 59 })
   assert.equal(values.length, 0)
-  assert.ok(isShipPositionFree({ ...ship, ...position }, [], [chest], 120))
-  assert.deepEqual(findBotSpawn(ship, [], [], 120, () => 0), { x: -118, z: -118 })
-  assert.deepEqual(findBotSpawn(ship, [], [], 120, () => 0.999), { x: 117.764, z: 117.764 })
+  assert.ok(isShipPositionFree({ ...ship, ...position }, [], [chest], 120, [], 0))
+  assert.deepEqual(findBotSpawn(ship, [], [], 120, () => 0, [], 0), { x: -118, z: 118 })
+  assert.deepEqual(findBotSpawn(ship, [], [], 120, () => 0.999, [], 0), { x: 117.764, z: 117.764 })
 
   const shipValues = [0.5, 0.5, 0.75, 0.25]
   const awayFromPlayer = findBotSpawn(ship, [ship], [], 120, () => {
     const value = shipValues.shift()
     assert.notEqual(value, undefined)
     return value
-  })
+  }, [], 0)
   assert.deepEqual(awayFromPlayer, { x: 59, z: -59 })
-  assert.ok(isShipPositionFree({ ...ship, ...awayFromPlayer }, [ship], [], 120))
+  assert.ok(isShipPositionFree({ ...ship, ...awayFromPlayer }, [ship], [], 120, [], 0))
 })
 
 test('bot spawns fall back to a free position when random attempts are blocked', () => {

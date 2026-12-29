@@ -1,5 +1,6 @@
 import type { CircleObstacle } from '../ship/collision/geometry.ts'
 import { isPointOnWater } from '../world-generation/islands.ts'
+import { isPointInsideRoundedWorld } from '../world-boundary.ts'
 
 interface Position {
   x: number
@@ -30,6 +31,7 @@ export function createChestSystem(
   onDestroyed: (x: number, z: number) => void,
   random: () => number = Math.random,
   circles: readonly CircleObstacle[] = [],
+  cornerRadiusPercent = 20,
 ) {
   const pending = Array<number>(count).fill(0)
   let nextChestId = 0
@@ -61,6 +63,9 @@ export function createChestSystem(
           }
         }
         if (blocked) continue
+        if (!isPointInsideRoundedWorld(
+          x, z, worldHalfSize, cornerRadiusPercent, Math.hypot(CHEST_HALF_WIDTH, CHEST_HALF_LENGTH),
+        )) continue
         if (!isPointOnWater(x, z, circles, Math.hypot(CHEST_HALF_WIDTH, CHEST_HALF_LENGTH))) continue
         position = { x, z }
         break

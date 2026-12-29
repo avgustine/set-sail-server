@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { collectGold, findGoldSpawn, getDeathGoldDropCount, grantGold } from '../src/game/world-rewards/gold.ts'
+import {
+  collectGold, createGoldDrops, findGoldSpawn, getDeathGoldDropCount, grantGold,
+} from '../src/game/world-rewards/gold.ts'
 import { getShipStage } from '../src/game/ship/stages.ts'
 import { loadGameConfig } from '../src/game-config.ts'
+import { isPointInsideRoundedWorld } from '../src/game/world-boundary.ts'
 
 const stages = loadGameConfig(undefined, null).ships.sailShip.stages
 
@@ -54,7 +57,24 @@ test('spawning avoids all players and reports when no location can be found', ()
   const position = findGoldSpawn([{ x: 0, z: 0 }], 120, () => values.shift() ?? 0.75)
   assert.deepEqual(position, { x: 59, z: 59 })
   assert.equal(findGoldSpawn([{ x: 0, z: 0 }], 120, () => 0.5), undefined)
-  assert.deepEqual(findGoldSpawn([], 20, () => 1), { x: 18, z: 18 })
+  assert.deepEqual(findGoldSpawn([], 20, () => 1, [], 0), { x: 18, z: 18 })
+})
+
+test('gold and scattered drops stay inside rounded world corners', () => {
+  // Arrange
+  const invalidCornerSpawn = findGoldSpawn([], 20, () => 1, [], 20)
+  const drops = createGoldDrops(19, 19, 20, 4, 4, () => 0.5, [], 20)
+
+  // Act
+  const validSpawn = findGoldSpawn([], 20, () => 0.75, [], 20)
+
+  // Assert
+  assert.equal(invalidCornerSpawn, undefined)
+  assert.ok(validSpawn)
+  assert.equal(isPointInsideRoundedWorld(validSpawn.x, validSpawn.z, 20, 20, 0.55), true)
+  assert.ok(drops.every((drop) =>
+    isPointInsideRoundedWorld(drop.startX, drop.startZ, 20, 20, 0.55) &&
+    isPointInsideRoundedWorld(drop.endX, drop.endZ, 20, 20, 0.55)))
 })
 
 test('only players within collection radius can collect gold', () => {
@@ -77,7 +97,7 @@ test('growth restores health only at thresholds, expands collection and respects
   const players = new Map([['player', ship]])
   collectGold(coins, players, 120, stages, [])
   assert.deepEqual([ship.gold, ship.stage, ship.scale, ship.health, ship.maxHealth], [25, 1, 1.3, 200, 200])
-  assert.equal(ship.x, 117.4)
+  assert.equal(ship.x, 118)
 
   ship.health = 150
   coins.set('second', { x: ship.x - 2.1, z: 0 })
@@ -88,7 +108,7 @@ test('growth restores health only at thresholds, expands collection and respects
   coins.set('third', { x: ship.x, z: 0 })
   collectGold(coins, players, 120, stages, [])
   assert.deepEqual([ship.gold, ship.stage, ship.scale, ship.health, ship.maxHealth], [50, 2, 1.6, 300, 300])
-  assert.equal(ship.x, 116.8)
+  assert.equal(ship.x, 118)
 })
 
 test('gold grants apply growth atomically and do not heal without a stage change', () => {

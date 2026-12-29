@@ -56,13 +56,13 @@ function intersection(a: Point, b: Point, c: Point, d: Point): Point | undefined
 
 function findPosition(
   shapes: readonly CollisionShip[], others: readonly CollisionShip[], chestList: readonly Point[],
-  worldHalfSize: number, circles: readonly CircleObstacle[],
+  worldHalfSize: number, circles: readonly CircleObstacle[], cornerRadiusPercent: number,
 ): Point | undefined {
   const ship = shapes[0]!
   const isFree = (point: Point) => shapes.every((shape) =>
     isShipPositionFree(
       { x: point.x, z: point.z, angle: shape.angle, scale: shape.scale, fleetId: shape.fleetId },
-      others, chestList, worldHalfSize, circles,
+      others, chestList, worldHalfSize, circles, cornerRadiusPercent,
     ),
   )
   if (isFree(ship)) return { x: ship.x, z: ship.z }
@@ -114,15 +114,15 @@ function findPosition(
 
 export function findFreePosition(
   ship: CollisionShip, players: Iterable<CollisionShip>, chests: Iterable<Point>, worldHalfSize: number,
-  circles: readonly CircleObstacle[] = [],
+  circles: readonly CircleObstacle[] = [], cornerRadiusPercent = 20,
 ): Point | undefined {
   const others = [...players].filter((other) => other !== ship && !sameFleet(ship, other))
-  return findPosition([ship], others, [...chests], worldHalfSize, circles)
+  return findPosition([ship], others, [...chests], worldHalfSize, circles, cornerRadiusPercent)
 }
 
 export function findFreeTurnPosition(
   ship: CollisionShip, targetAngle: number, players: readonly CollisionShip[], chests: readonly Point[],
-  worldHalfSize: number, circles: readonly CircleObstacle[] = [],
+  worldHalfSize: number, circles: readonly CircleObstacle[] = [], cornerRadiusPercent = 20,
 ): Point | undefined {
   // The correction must leave room for the original, intermediate and final angles.
   const shapes = [
@@ -130,5 +130,5 @@ export function findFreeTurnPosition(
     { x: ship.x, z: ship.z, angle: (ship.angle + targetAngle) / 2, scale: ship.scale, fleetId: ship.fleetId },
     { x: ship.x, z: ship.z, angle: targetAngle, scale: ship.scale, fleetId: ship.fleetId },
   ]
-  return findPosition(shapes, players, chests, worldHalfSize, circles)
+  return findPosition(shapes, players, chests, worldHalfSize, circles, cornerRadiusPercent)
 }

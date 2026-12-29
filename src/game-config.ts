@@ -25,14 +25,27 @@ export interface MapConfig {
   size: number
   islandsCount: number
   landCoverage: number
+  cornerRadiusPercent: number
   seed?: number
+}
+
+export interface WorldRewardsConfig {
+  goldCount: number
+  diamondCount: number
+  diamondRespawnSeconds: number
 }
 
 export interface GameConfig {
   map: MapConfig
   goldCount: number
+  worldRewards: WorldRewardsConfig
   ships: {
-    sailShip: { stages: ShipStageConfig[], windResponse: number, basicMinionPrice: number }
+    sailShip: {
+      stages: ShipStageConfig[]
+      windResponse: number
+      basicMinionPriceGold: number
+      minionUpgradePriceDiamonds: number
+    }
   }
   weather: WeatherConfig
   events: {
@@ -125,8 +138,8 @@ function parseWindConfig(value: unknown): WindConfig {
 }
 
 export function parseGameConfig(value: unknown): GameConfig {
-  const config = record(value, 'game', ['map', 'goldCount', 'ships', 'weather', 'events', 'chests', 'bots'])
-  const map = record(config.map, 'map', ['generation', 'name', 'size', 'islandsCount', 'landCoverage', 'seed'])
+  const config = record(value, 'game', ['map', 'goldCount', 'worldRewards', 'ships', 'weather', 'events', 'chests', 'bots'])
+  const map = record(config.map, 'map', ['generation', 'name', 'size', 'islandsCount', 'landCoverage', 'cornerRadiusPercent', 'seed'])
   if (map.generation !== 'random') {
     throw new TypeError('map.generation must be "random"; preset generation is not implemented yet')
   }
@@ -140,6 +153,9 @@ export function parseGameConfig(value: unknown): GameConfig {
     size: integer(map.size, 'map.size', 20, 10000),
     islandsCount: integer(map.islandsCount, 'map.islandsCount', 0, 100),
     landCoverage: nonNegativeNumber(map.landCoverage, 'map.landCoverage'),
+    cornerRadiusPercent: map.cornerRadiusPercent === undefined
+      ? 20
+      : integer(map.cornerRadiusPercent, 'map.cornerRadiusPercent', 0, 50),
     ...(map.seed === undefined ? {} : { seed: integer(map.seed, 'map.seed', 0, 0xffff_ffff) }),
   }
   if (mapConfig.landCoverage > 0.5) {
@@ -168,12 +184,37 @@ export function parseGameConfig(value: unknown): GameConfig {
       iceberg.ttlSeconds <= 0 || iceberg.ttlSeconds > 86400) {
     throw new RangeError('events.iceberg.ttlSeconds must be between 0 and 86400')
   }
+  let worldRewards: WorldRewardsConfig
+  if (config.worldRewards === undefined) {
+    worldRewards = {
+      goldCount: integer(config.goldCount, 'goldCount', 0, 10000),
+      diamondCount: 0,
+      diamondRespawnSeconds: 10,
+    }
+  } else {
+    const rewards = record(config.worldRewards, 'worldRewards', ['goldCount', 'diamondCount', 'diamondRespawnSeconds'])
+    worldRewards = {
+      goldCount: integer(rewards.goldCount, 'worldRewards.goldCount', 0, 10000),
+      diamondCount: integer(rewards.diamondCount, 'worldRewards.diamondCount', 0, 10000),
+      diamondRespawnSeconds: integer(rewards.diamondRespawnSeconds, 'worldRewards.diamondRespawnSeconds', 0, 86400),
+    }
+  }
   const chests = record(config.chests, 'chests', ['count', 'respawnSeconds', 'rewardMin', 'rewardMax'])
   const bots = record(config.bots, 'bots', ['enabled', 'count', 'respawnSeconds', 'botNames'])
   const ships = record(config.ships, 'ships', ['sailShip'])
-  const sailShip = record(ships.sailShip, 'ships.sailShip', ['stages', 'windResponse', 'basicMinionPrice'])
+  const sailShip = record(ships.sailShip, 'ships.sailShip', [
+    'stages', 'windResponse', 'basicMinionPriceGold', 'minionUpgradePriceDiamonds',
+  ])
   const windResponse = nonNegativeNumber(sailShip.windResponse, 'ships.sailShip.windResponse')
-  const basicMinionPrice = integer(sailShip.basicMinionPrice, 'ships.sailShip.basicMinionPrice', 0, Number.MAX_SAFE_INTEGER)
+  const basicMinionPriceGold = integer(
+    sailShip.basicMinionPriceGold, 'ships.sailShip.basicMinionPriceGold', 0, Number.MAX_SAFE_INTEGER,
+  )
+  const minionUpgradePriceDiamonds = sailShip.minionUpgradePriceDiamonds === undefined
+    ? 5
+    : integer(
+      sailShip.minionUpgradePriceDiamonds,
+      'ships.sailShip.minionUpgradePriceDiamonds', 0, Number.MAX_SAFE_INTEGER,
+    )
   if (!Array.isArray(sailShip.stages) || sailShip.stages.length !== 3) {
     throw new RangeError('ships.sailShip.stages must contain exactly 3 stages')
   }
@@ -234,8 +275,9 @@ export function parseGameConfig(value: unknown): GameConfig {
   if (rewardMin > rewardMax) throw new RangeError('chests.rewardMin must not exceed chests.rewardMax')
   return {
     map: mapConfig,
-    goldCount: integer(config.goldCount, 'goldCount', 0, 10000),
-    ships: { sailShip: { stages, windResponse, basicMinionPrice } },
+    goldCount: worldRewards.goldCount,
+    worldRewards,
+    ships: { sailShip: { stages, windResponse, basicMinionPriceGold, minionUpgradePriceDiamonds } },
     weather,
     events: { hurricane: {
       count: integer(hurricane.count, 'events.hurricane.count', 0, 10000),

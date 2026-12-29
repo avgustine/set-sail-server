@@ -8,6 +8,7 @@ export const Player = schema({
   z: t.number(),
   angle: t.number(),
   gold: t.number(),
+  diamonds: t.uint32(),
   health: t.number(),
   burning: t.boolean(),
   frozen: t.boolean(),
@@ -18,6 +19,11 @@ export const Player = schema({
 })
 
 export const GoldCoin = schema({
+  x: t.number(),
+  z: t.number(),
+})
+
+export const Diamond = schema({
   x: t.number(),
   z: t.number(),
 })
@@ -56,9 +62,11 @@ export const Island = schema({
 })
 
 export const FleetSettings = schema({
-  basicMinionPrice: t.number(),
+  basicMinionPriceGold: t.number(),
+  minionUpgradePriceDiamonds: t.number(),
   requiredGold: t.number(),
   maxMinions: t.uint8(),
+  maxMinionLevel: t.uint8(),
 })
 
 export const Hurricane = schema({
@@ -91,6 +99,7 @@ export const OceanState = schema({
   islands: t.map(Island),
   players: t.map(Player).view(),
   coins: t.map(GoldCoin).view(),
+  diamonds: t.map(Diamond).view(),
   chests: t.map(Chest).view(),
   projectiles: t.map(Projectile).view(),
   icebergs: t.map(Iceberg).view(),

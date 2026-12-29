@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { matchMaker } from '@colyseus/core'
 import { Client } from '@colyseus/sdk'
 import { loadGameConfig } from '../src/game-config.ts'
+import { isShipPositionFree } from '../src/game/ship/collision/geometry.ts'
 import { OceanRoom } from '../src/rooms/ocean/ocean-room.ts'
 import { createGameServer, listenGameServer } from '../src/server.ts'
 
@@ -32,7 +33,7 @@ test('server configuration sets shared map limits and gold count, not client opt
   await writeFile(file, JSON.stringify(loadGameConfig(undefined, null)))
   await writeFile(localFile, JSON.stringify({
     map: { size: 40, islandsCount: 1, landCoverage: 0.1, seed: 7 },
-    goldCount: 3, weather: { wind: { chance: 0 } },
+    worldRewards: { goldCount: 3, diamondCount: 10, diamondRespawnSeconds: 10 }, weather: { wind: { chance: 0 } },
   }))
   const config = loadGameConfig(pathToFileURL(file))
   const server = createGameServer(config)
@@ -82,8 +83,14 @@ test('server configuration sets shared map limits and gold count, not client opt
   ship.x = 17
   ship.z = 0
   first.send('move', { forward: 1, turn: 0, aimAngle: -Math.PI / 2 })
-  await waitFor(() => Math.abs(second.state.players.get(first.sessionId)?.x - 18) < 0.001, 'configured ship boundary')
+  await waitFor(() => (second.state.players.get(first.sessionId)?.x ?? 0) > 17.05,
+    'ship reaches configured edge')
   first.send('move', { forward: 0, turn: 0 })
+  await delay(150)
+  const edgeShip = serverRoom.state.players.get(first.sessionId)
+  assert.ok(edgeShip)
+  assert.ok(edgeShip.x < 20)
+  assert.equal(isShipPositionFree(edgeShip, [edgeShip], [], 20, [], config.map.cornerRadiusPercent), true)
   assert.equal(serverRoom.state.worldSize, 40)
 })
 
@@ -99,7 +106,7 @@ test('local ship stages control growth, movement and volleys on the server', asy
   await writeFile(file, JSON.stringify(loadGameConfig(undefined, null)))
   await writeFile(localFile, JSON.stringify({
     map: { islandsCount: 0, landCoverage: 0 },
-    goldCount: 1,
+    worldRewards: { goldCount: 1, diamondCount: 10, diamondRespawnSeconds: 10 },
     chests: { count: 0 },
     weather: { wind: { chance: 0 } },
     ships: { sailShip: { windResponse: 0, stages: [

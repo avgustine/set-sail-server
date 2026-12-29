@@ -22,7 +22,7 @@ test('clients share projectiles and health, and a destroyed ship leaves the room
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config, map: { ...config.map, islandsCount: 0, landCoverage: 0 },
-    goldCount: 0, weather: { ...config.weather, wind: { ...config.weather.wind, chance: 0 } },
+    worldRewards: { ...config.worldRewards, goldCount: 0 }, weather: { ...config.weather, wind: { ...config.weather.wind, chance: 0 } },
     chests: { ...config.chests, count: 0 },
   })
   await listenGameServer(server, 0, '127.0.0.1')

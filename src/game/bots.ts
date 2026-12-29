@@ -17,19 +17,25 @@ export function randomBotName(names: readonly string[], random: () => number = M
 
 export function findBotSpawn(
   ship: CollisionShip, players: Iterable<CollisionShip>, chests: Iterable<Point>, worldHalfSize: number,
-  random: () => number = Math.random, circles: readonly CircleObstacle[] = [],
+  random: () => number = Math.random, circles: readonly CircleObstacle[] = [], cornerRadiusPercent = 20,
 ): Point | undefined {
   const others = [...players]
   const obstacles = [...chests]
   const limit = worldHalfSize - 2 * ship.scale
   let candidate = ship
   for (let attempt = 0; attempt < 1000; attempt++) {
-    candidate = { ...ship, x: (random() * 2 - 1) * limit, z: (random() * 2 - 1) * limit }
-    if (isShipPositionFree(candidate, others, obstacles, worldHalfSize, circles)) {
+    candidate = {
+      x: (random() * 2 - 1) * limit,
+      z: (random() * 2 - 1) * limit,
+      angle: ship.angle,
+      scale: ship.scale,
+      ...(ship.fleetId === undefined ? {} : { fleetId: ship.fleetId }),
+    }
+    if (isShipPositionFree(candidate, others, obstacles, worldHalfSize, circles, cornerRadiusPercent)) {
       return { x: candidate.x, z: candidate.z }
     }
   }
-  return findFreePosition(candidate, others, obstacles, worldHalfSize, circles)
+  return findFreePosition(candidate, others, obstacles, worldHalfSize, circles, cornerRadiusPercent)
 }
 
 export function botMovement(

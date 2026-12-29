@@ -23,12 +23,14 @@ test('server rejects invalid ports and empty hosts', () => {
 test('game config accepts zero counts and validates all settings', () => {
   const config = loadGameConfig(undefined, null)
   assert.deepEqual(parseGameConfig({
-    ...config, goldCount: 0, map: { ...config.map, size: 40, islandsCount: 0, landCoverage: 0 },
+    ...config, worldRewards: { ...config.worldRewards, goldCount: 0 },
+    goldCount: 0, map: { ...config.map, size: 40, islandsCount: 0, landCoverage: 0 },
     chests: { count: 3, respawnSeconds: 0.5, rewardMin: 0, rewardMax: 5 },
     bots: { ...config.bots, enabled: true, count: 4, respawnSeconds: 0.5 },
   }), {
     map: { ...config.map, size: 40, islandsCount: 0, landCoverage: 0 },
-    goldCount: 0, ships: config.ships, weather: config.weather, events: config.events,
+    goldCount: 0, worldRewards: { ...config.worldRewards, goldCount: 0 },
+    ships: config.ships, weather: config.weather, events: config.events,
     chests: { count: 3, respawnSeconds: 0.5, rewardMin: 0, rewardMax: 5 },
     bots: { ...config.bots, enabled: true, count: 4, respawnSeconds: 0.5 },
   })
@@ -42,9 +44,9 @@ test('game config accepts zero counts and validates all settings', () => {
     { ...config, map: { ...config.map, landCoverage: 0.6 } },
     { ...config, map: { ...config.map, islandsCount: 0 } },
     { ...config, map: { ...config.map, seed: -1 } },
-    { ...config, goldCount: -1 },
-    { ...config, goldCount: 1.5 },
-    { ...config, goldCount: 10001 },
+    { ...config, worldRewards: { ...config.worldRewards, goldCount: -1 } },
+    { ...config, worldRewards: { ...config.worldRewards, goldCount: 1.5 } },
+    { ...config, worldRewards: { ...config.worldRewards, goldCount: 10001 } },
     { ...config, bots: { enabled: 'true', count: 0 } },
     { ...config, bots: { ...config.bots, respawnSeconds: -1 } },
     { ...config, bots: { ...config.bots, respawnSeconds: Infinity } },
@@ -62,6 +64,28 @@ test('game config accepts zero counts and validates all settings', () => {
     { ...config, unknown: 1 },
     { ...config, chests: { ...config.chests, respawn: 2 } },
   ]) assert.throws(() => parseGameConfig(value))
+})
+
+test('world rewards separate gold and diamonds and validate diamond respawn', () => {
+  // Arrange
+  const config = loadGameConfig(undefined, null)
+  const worldRewards = { goldCount: 75, diamondCount: 12, diamondRespawnSeconds: 20 }
+
+  // Act
+  const parsed = parseGameConfig({ ...config, worldRewards })
+
+  // Assert
+  assert.deepEqual(parsed.worldRewards, worldRewards)
+  assert.equal(parsed.goldCount, 75)
+  for (const invalid of [
+    { goldCount: -1 }, { goldCount: 1.5 },
+    { diamondCount: -1 }, { diamondCount: 10001 },
+    { diamondRespawnSeconds: -1 }, { diamondRespawnSeconds: 86401 },
+  ]) {
+    assert.throws(() => parseGameConfig({
+      ...config, worldRewards: { ...worldRewards, ...invalid },
+    }), /worldRewards/)
+  }
 })
 
 test('hurricane event settings validate independent probability and category bounds', () => {
@@ -145,24 +169,40 @@ test('ship stages require three ordered thresholds and valid speed and cannons',
     .ships.sailShip.stages[0]?.speed, 0)
 })
 
-test('basic minion price defaults to 50 and validates configured values', () => {
+test('minion prices default and validate configured values', () => {
   // Arrange
   const config = loadGameConfig(undefined, null)
-  const withPrice = (basicMinionPrice: unknown) => ({
-    ...config, ships: { ...config.ships, sailShip: { ...config.ships.sailShip, basicMinionPrice } },
+  const withPrices = (basicMinionPriceGold: unknown, minionUpgradePriceDiamonds: unknown) => ({
+    ...config, ships: {
+      ...config.ships, sailShip: {
+        ...config.ships.sailShip, basicMinionPriceGold, minionUpgradePriceDiamonds,
+      }
+    },
   })
   const invalidPrices = [-1, 1.5, Infinity, '50', Number.MAX_SAFE_INTEGER + 1]
 
   // Act
-  const free = parseGameConfig(withPrice(0))
-  const custom = parseGameConfig(withPrice(25))
+  const defaultUpgradePrice = parseGameConfig({
+    ...config, ships: {
+      ...config.ships, sailShip: {
+        ...config.ships.sailShip, minionUpgradePriceDiamonds: undefined,
+      }
+    },
+  })
+  const free = parseGameConfig(withPrices(0, 0))
+  const custom = parseGameConfig(withPrices(25, 7))
 
   // Assert
-  assert.equal(config.ships.sailShip.basicMinionPrice, 50)
-  assert.equal(free.ships.sailShip.basicMinionPrice, 0)
-  assert.equal(custom.ships.sailShip.basicMinionPrice, 25)
+  assert.equal(config.ships.sailShip.basicMinionPriceGold, 50)
+  assert.equal(config.ships.sailShip.minionUpgradePriceDiamonds, 5)
+  assert.equal(defaultUpgradePrice.ships.sailShip.minionUpgradePriceDiamonds, 5)
+  assert.equal(free.ships.sailShip.basicMinionPriceGold, 0)
+  assert.equal(free.ships.sailShip.minionUpgradePriceDiamonds, 0)
+  assert.equal(custom.ships.sailShip.basicMinionPriceGold, 25)
+  assert.equal(custom.ships.sailShip.minionUpgradePriceDiamonds, 7)
   for (const price of invalidPrices) {
-    assert.throws(() => parseGameConfig(withPrice(price)), /ships\.sailShip\.basicMinionPrice/)
+    assert.throws(() => parseGameConfig(withPrices(price, 5)), /ships\.sailShip\.basicMinionPriceGold/)
+    assert.throws(() => parseGameConfig(withPrices(50, price)), /ships\.sailShip\.minionUpgradePriceDiamonds/)
   }
 })
 
@@ -221,11 +261,12 @@ test('local config overrides nested settings and validates the merged result', a
 
   const stages = base.ships.sailShip.stages.map((stage) => ({ ...stage, speed: stage.speed / 2 }))
   await writeFile(localPath, JSON.stringify({
-    goldCount: 0, chests: { count: 2 }, weather: { rain: { chance: 0 }, fog: { chance: 0.3 } },
+    worldRewards: { goldCount: 0 }, chests: { count: 2 }, weather: { rain: { chance: 0 }, fog: { chance: 0.3 } },
     ships: { sailShip: { stages } },
   }))
   const config = loadGameConfig(baseUrl)
   assert.equal(config.goldCount, 0)
+  assert.equal(config.worldRewards.goldCount, 0)
   assert.deepEqual(config.chests, { ...base.chests, count: 2 })
   assert.deepEqual(config.weather, { ...base.weather, rain: { chance: 0 }, fog: { chance: 0.3 } })
   assert.deepEqual(config.bots, base.bots)

@@ -1,8 +1,9 @@
 import { clampShipPosition, targetHeading, type MotionCommand } from '../movement.ts'
 import {
-  chestBox, EPSILON, movingCircleCollision, sameFleet, shipBox, sweep,
+  chestBox, EPSILON, movingCircleCollision, sameFleet, shipBox, sweep, sweepBoxWorldBoundary,
   type CircleObstacle, type CollisionShip, type Point,
 } from './geometry.ts'
+import { sweepBoxPolygon } from './polygon.ts'
 import { rotateShip } from './rotation.ts'
 
 interface MovingShip {
@@ -52,7 +53,7 @@ function resolveContact(contact: Contact): void {
 export function moveShips(
   players: ReadonlyMap<string, CollisionShip>, chests: Iterable<Point>,
   inputs: ReadonlyMap<string, MotionCommand>, delta: number, worldHalfSize: number,
-  circles: readonly CircleObstacle[] = [],
+  circles: readonly CircleObstacle[] = [], cornerRadiusPercent = 20,
 ): void {
   const ordered = [...players].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
   const ships = ordered.map(([, ship]) => ship)
@@ -61,7 +62,7 @@ export function moveShips(
     const input = inputs.get(id)
     if (!input) continue
     const angle = targetHeading(ship.angle, input.movement, input.turnSpeed, delta)
-    rotateShip(ship, angle, ships, obstacles, worldHalfSize, circles)
+    rotateShip(ship, angle, ships, obstacles, worldHalfSize, circles, cornerRadiusPercent)
   }
   const moving: MovingShip[] = ordered.map(([id, ship]) => {
     const input = inputs.get(id)
@@ -100,29 +101,21 @@ export function moveShips(
       }
       const movingRadius = (Math.hypot(0.85, 2.1) + 0.5) * first.ship.scale
       for (const circle of circles) {
-        const hit = movingCircleCollision(
-          first.ship, first.dx * remaining, first.dz * remaining, circle, movingRadius,
-        )
+        const hit = circle.points
+          ? sweepBoxPolygon(firstBox, first.dx * remaining, first.dz * remaining, circle)
+          : movingCircleCollision(first.ship, first.dx * remaining, first.dz * remaining, circle, movingRadius)
         if (hit) consider({ ...hit, first })
       }
-      const limit = worldHalfSize - 2 * first.ship.scale
-      for (const [position, velocity, axis] of [
-        [first.ship.x, first.dx * remaining, { x: 1, z: 0 }],
-        [first.ship.z, first.dz * remaining, { x: 0, z: 1 }],
-      ] as const) {
-        if (Math.abs(velocity) <= EPSILON) continue
-        const sign = Math.sign(velocity)
-        const time = (sign * limit - position) / velocity
-        if (time >= -EPSILON && time <= 1) {
-          consider({ time: Math.max(0, time), normal: { x: axis.x * sign, z: axis.z * sign }, first })
-        }
-      }
+      const boundary = sweepBoxWorldBoundary(
+        firstBox, first.dx * remaining, first.dz * remaining, worldHalfSize, cornerRadiusPercent,
+      )
+      if (boundary) consider({ ...boundary, first })
     }
     const fraction = earliest?.time ?? 1
     for (const item of moving) {
       item.ship.x += item.dx * remaining * fraction
       item.ship.z += item.dz * remaining * fraction
-      clampShipPosition(item.ship, worldHalfSize)
+      clampShipPosition(item.ship, worldHalfSize, cornerRadiusPercent)
     }
     remaining *= 1 - fraction
     if (!earliest) break

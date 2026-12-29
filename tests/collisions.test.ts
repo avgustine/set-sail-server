@@ -3,23 +3,58 @@ import test from 'node:test'
 import { isShipPositionFree } from '../src/game/ship/collision/geometry.ts'
 import { moveShips as moveShipsWithInertia } from '../src/game/ship/collision/motion.ts'
 import type { MotionCommand, MovementInput } from '../src/game/ship/movement.ts'
+import { clampShipPosition } from '../src/game/ship/movement.ts'
 import { findFreePosition } from '../src/game/ship/collision/position.ts'
 import { aimShip } from '../src/game/ship/collision/rotation.ts'
 import { loadGameConfig } from '../src/game-config.ts'
 import { collectGold } from '../src/game/world-rewards/gold.ts'
+import { isPointInsideRoundedWorld } from '../src/game/world-boundary.ts'
 
 const forward = { movement: { forward: 1, turn: 0 }, speed: 100 }
 
 function moveShips(
   players: Parameters<typeof moveShipsWithInertia>[0], chests: Parameters<typeof moveShipsWithInertia>[1],
   inputs: ReadonlyMap<string, { movement: MovementInput, speed: number }>, delta: number, worldHalfSize: number,
+  cornerRadiusPercent = 20,
 ): void {
   const commands = new Map<string, MotionCommand>([...inputs].map(([id, input]) => [id, {
     movement: input.movement, speed: input.movement.forward * input.speed,
     turnSpeed: input.movement.aimAngle === undefined ? 2.4 : 2 * Math.PI,
   }]))
-  moveShipsWithInertia(players, chests, commands, delta, worldHalfSize)
+  moveShipsWithInertia(players, chests, commands, delta, worldHalfSize, [], cornerRadiusPercent)
 }
+
+test('ships clamp to the rounded world', () => {
+  // Arrange
+  const ship = { x: 119, z: 119, scale: 1 }
+
+  // Act
+  clampShipPosition(ship, 120, 20)
+
+  // Assert
+  assert.equal(isPointInsideRoundedWorld(ship.x, ship.z, 120, 20), true)
+  assert.ok(ship.x < 119)
+  assert.ok(ship.z < 119)
+})
+
+test('a ship can sail through a corridor narrower than its bounding circle', () => {
+  // Arrange
+  const ship = { x: 15.5, z: 10, angle: 0, scale: 1 }
+  const players = new Map([['ship', ship]])
+  const island = {
+    x: 9, z: 0, radius: 21, points: [
+      { x: -4, z: -20 }, { x: 4, z: -20 }, { x: 4, z: 20 }, { x: -4, z: 20 },
+    ],
+  }
+  const command: MotionCommand = { movement: { forward: 1, turn: 0 }, speed: 5, turnSpeed: 0 }
+
+  // Act
+  moveShipsWithInertia(players, [], new Map([['ship', command]]), 1, 20, [island])
+
+  // Assert
+  assert.ok(ship.z < 5.1)
+  assert.equal(isShipPositionFree(ship, players.values(), [], 20, [island]), true)
+})
 
 test('a fast ship stops at a chest and can reverse away', () => {
   const ship = { x: 0, z: 10, angle: 0, scale: 1 }
@@ -159,12 +194,10 @@ test('a ship trapped between chests cannot rotate or jump through them', () => {
   assert.ok(isShipPositionFree(ship, [ship], chests, 120))
 })
 
-test('a ship cannot be shifted through the map edge to turn', () => {
+test('a ship can turn near a rounded edge while keeping its hull inside', () => {
   const ship = { x: 0, z: 8, angle: 0, scale: 1 }
   const chests = [{ x: 0, z: 4.7 }]
   aimShip(ship, Math.PI / 2, [ship], chests, 10)
-  assert.equal(ship.angle, 0)
-  assert.equal(ship.z, 8)
   assert.ok(isShipPositionFree(ship, [ship], chests, 10))
 })
 
@@ -178,10 +211,24 @@ test('ships jammed together at the map edge remain separate', (t) => {
     ['a', { movement: { forward: 1, turn: 0, aimAngle: 2.269 }, speed: 84.49 }],
     ['b', { movement: { forward: 1, turn: 0, aimAngle: 2.0106 }, speed: 43.59 }],
   ])
-  moveShips(players, [], inputs, 1, 20)
-  assert.ok(isShipPositionFree(first, players.values(), [], 20))
-  assert.ok(isShipPositionFree(second, players.values(), [], 20))
+  moveShips(players, [], inputs, 1, 20, 0)
+  assert.ok(isShipPositionFree(first, players.values(), [], 20, [], 0))
+  assert.ok(isShipPositionFree(second, players.values(), [], 20, [], 0))
   assert.deepEqual(errors, [])
+})
+
+test('a ship cannot sail past the rounded world corner', () => {
+  // Arrange
+  const ship = { x: 10, z: 10, angle: -3 * Math.PI / 4, scale: 1 }
+  const players = new Map([['ship', ship]])
+  const command: MotionCommand = { movement: { forward: 1, turn: 0 }, speed: 20, turnSpeed: 0 }
+
+  // Act
+  moveShipsWithInertia(players, [], new Map([['ship', command]]), 1, 20, [], 20)
+
+  // Assert
+  assert.ok(Math.hypot(ship.x - 10, ship.z - 10) < 20)
+  assert.equal(isShipPositionFree(ship, players.values(), [], 20, [], 20), true)
 })
 
 test('growth relocates to the nearest free position without moving another ship', () => {

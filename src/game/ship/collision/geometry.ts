@@ -1,5 +1,6 @@
 import { CHEST_HALF_LENGTH, CHEST_HALF_WIDTH } from '../../world-rewards/chests.ts'
-import { pointTouchesPolygon, sweepPolygon } from './polygon.ts'
+import { isPointInsideRoundedWorld, worldCornerRadius } from '../../world-boundary.ts'
+import { boxTouchesPolygon, sweepBoxPolygon, sweepPolygon } from './polygon.ts'
 
 export interface Point {
   x: number
@@ -52,6 +53,68 @@ export function axes(box: Box): [Point, Point] {
   return [{ x: cos, z: -sin }, { x: sin, z: cos }]
 }
 
+export function boxCorners(box: Box): Point[] {
+  const [width, length] = axes(box)
+  return [-1, 1].flatMap((w) => [-1, 1].map((l) => ({
+    x: box.x + w * width.x * box.halfWidth + l * length.x * box.halfLength,
+    z: box.z + w * width.z * box.halfWidth + l * length.z * box.halfLength,
+  })))
+}
+
+function roundedWorldNormal(point: Point, worldHalfSize: number, cornerRadiusPercent: number): Point {
+  const radius = worldCornerRadius({ worldHalfSize, cornerRadiusPercent })
+  const cornerLimit = worldHalfSize - radius
+  const signX = Math.sign(point.x) || 1
+  const signZ = Math.sign(point.z) || 1
+  if (radius > 0 && Math.abs(point.x) > cornerLimit && Math.abs(point.z) > cornerLimit) {
+    const x = point.x - signX * cornerLimit
+    const z = point.z - signZ * cornerLimit
+    const length = Math.hypot(x, z)
+    if (length > EPSILON) return { x: x / length, z: z / length }
+  }
+  if (Math.abs(point.x) >= worldHalfSize - 1e-5) return { x: signX, z: 0 }
+  if (Math.abs(point.z) >= worldHalfSize - 1e-5) return { x: 0, z: signZ }
+  const xGap = worldHalfSize - Math.abs(point.x)
+  const zGap = worldHalfSize - Math.abs(point.z)
+  return xGap <= zGap ? { x: signX, z: 0 } : { x: 0, z: signZ }
+}
+
+export function sweepBoxWorldBoundary(
+  box: Box, dx: number, dz: number, worldHalfSize: number, cornerRadiusPercent = 20,
+): { time: number, normal: Point } | undefined {
+  let earliest: { time: number, normal: Point } | undefined
+  for (const corner of boxCorners(box)) {
+    const insideAtStart = isPointInsideRoundedWorld(
+      corner.x, corner.z, worldHalfSize, cornerRadiusPercent,
+    )
+    const endX = corner.x + dx
+    const endZ = corner.z + dz
+    if (insideAtStart && isPointInsideRoundedWorld(endX, endZ, worldHalfSize, cornerRadiusPercent)) continue
+    let time = 0
+    if (insideAtStart) {
+      let low = 0
+      let high = 1
+      for (let iteration = 0; iteration < 48; iteration++) {
+        const middle = (low + high) / 2
+        if (isPointInsideRoundedWorld(
+          corner.x + dx * middle, corner.z + dz * middle, worldHalfSize, cornerRadiusPercent,
+        )) low = middle
+        else high = middle
+      }
+      time = low
+    }
+    const point = { x: corner.x + dx * time, z: corner.z + dz * time }
+    let normal = roundedWorldNormal(point, worldHalfSize, cornerRadiusPercent)
+    if (dx * normal.x + dz * normal.z <= EPSILON) {
+      const endpointNormal = roundedWorldNormal({ x: endX, z: endZ }, worldHalfSize, cornerRadiusPercent)
+      if (dx * endpointNormal.x + dz * endpointNormal.z <= EPSILON) continue
+      normal = endpointNormal
+    }
+    if (!earliest || time < earliest.time) earliest = { time, normal }
+  }
+  return earliest
+}
+
 function dot(a: Point, b: Point): number {
   return a.x * b.x + a.z * b.z
 }
@@ -84,11 +147,12 @@ function overlapsCircle(box: Box, circle: CircleObstacle): boolean {
 
 export function isShipPositionFree(
   ship: CollisionShip, players: Iterable<CollisionShip>, chests: Iterable<Point>, worldHalfSize: number,
-  circles: Iterable<CircleObstacle> = [],
+  circles: Iterable<CircleObstacle> = [], cornerRadiusPercent = 20,
 ): boolean {
-  const limit = worldHalfSize - 2 * ship.scale
-  if (Math.abs(ship.x) > limit + EPSILON || Math.abs(ship.z) > limit + EPSILON) return false
   const box = shipBox(ship)
+  if (boxCorners(box).some((corner) => !isPointInsideRoundedWorld(
+    corner.x, corner.z, worldHalfSize, cornerRadiusPercent,
+  ))) return false
   for (const other of players) {
     if (other !== ship && !sameFleet(ship, other) && overlaps(box, shipBox(other))) return false
   }
@@ -97,7 +161,7 @@ export function isShipPositionFree(
   }
   for (const circle of circles) {
     if (circle.points
-      ? pointTouchesPolygon(ship, circle, (Math.hypot(SHIP_HALF_WIDTH, SHIP_HALF_LENGTH) + SHIP_CENTER_OFFSET) * ship.scale)
+      ? boxTouchesPolygon(box, circle)
       : overlapsCircle(box, circle)) return false
   }
   return true
@@ -196,21 +260,26 @@ export function sweep(first: Box, second: Box, dx: number, dz: number): { time: 
 
 export function isShipPathClear(
   ship: CollisionShip, destination: Point, players: Iterable<CollisionShip>, chests: Iterable<Point>,
-  circles: Iterable<CircleObstacle> = [],
+  circles: Iterable<CircleObstacle> = [], worldHalfSize = Infinity, cornerRadiusPercent = 20,
 ): boolean {
   const dx = destination.x - ship.x
   const dz = destination.z - ship.z
   if (dx === 0 && dz === 0) return true
   const box = shipBox(ship)
+  if (Number.isFinite(worldHalfSize) && boxCorners(box).some((corner) =>
+    !isPointInsideRoundedWorld(corner.x, corner.z, worldHalfSize, cornerRadiusPercent) ||
+    !isPointInsideRoundedWorld(corner.x + dx, corner.z + dz, worldHalfSize, cornerRadiusPercent))) return false
   for (const other of players) {
     if (other !== ship && !sameFleet(ship, other) && sweep(box, shipBox(other), dx, dz)) return false
   }
   for (const chest of chests) {
     if (sweep(box, chestBox(chest), dx, dz)) return false
   }
-  const shipRadius = (Math.hypot(0.85, 2.1) + 0.5) * ship.scale
   for (const circle of circles) {
-    if (movingCircleCollision(ship, dx, dz, circle, shipRadius)) return false
+    const hit = circle.points
+      ? sweepBoxPolygon(box, dx, dz, circle)
+      : movingCircleCollision(ship, dx, dz, circle, (Math.hypot(0.85, 2.1) + 0.5) * ship.scale)
+    if (hit) return false
   }
   return true
 }

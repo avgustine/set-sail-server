@@ -10,17 +10,20 @@ import { createCombat, type Projectile } from '../src/game/weapons/combat.ts'
 function makeShip(overrides: Partial<FleetShip> = {}): FleetShip {
   return {
     name: 'Owner', x: 0, z: 0, angle: 0, scale: 1.6, fleetId: 'owner', minionLevel: 0,
-    gold: 100, health: 300, maxHealth: 300, stage: 2, burning: false, frozen: false,
+      gold: 100, diamonds: 0, diamonds: 0, health: 300, maxHealth: 300, stage: 2, burning: false, frozen: false,
     weaponId: 'cannon', ...overrides,
   }
 }
 
-function setup(owner = makeShip(), worldHalfSize = 120) {
+function setup(
+    owner = makeShip(), worldHalfSize = 120,
+    stages = loadGameConfig(undefined, null).ships.sailShip.stages,
+) {
   const players = new Map<string, FleetShip>([['owner', owner]])
   const spawned: string[] = []
   const fleet = createFleetSystem({
-    players, createShip: () => makeShip(), stages: loadGameConfig(undefined, null).ships.sailShip.stages,
-    price: 50, worldHalfSize, chests: () => [], obstacles: () => [],
+      players, createShip: () => makeShip(), stages,
+      price: 50, upgradePriceDiamonds: 5, worldHalfSize, chests: () => [], obstacles: () => [],
     onSpawn: (id) => { spawned.push(id) }, random: () => 0,
   })
   return { players, owner, spawned, fleet }
@@ -71,6 +74,67 @@ test('hiring rejects missing stage, insufficient balance, full fleet and blocked
   assert.deepEqual(noSpace, { ok: false, reason: 'no_space' })
   assert.equal(blocked.owner.gold, 100)
   assert.equal(blocked.players.size, 1)
+})
+
+test('upgrading a full fleet levels the first eligible minion and charges diamonds', () => {
+    // Arrange
+    const { players, owner, fleet } = setup(makeShip({ diamonds: 10, gold: 400 }))
+    const hired = Array.from({ length: 5 }, () => fleet.hire('owner'))
+    const minionIds = hired.flatMap((result) => result.ok ? [result.minionId] : [])
+    const first = players.get(minionIds[0]!)!
+
+    // Act
+    const result = fleet.upgrade('owner')
+
+    // Assert
+    assert.deepEqual(result, { ok: true, minionId: minionIds[0], level: 2 })
+    assert.equal(owner.diamonds, 5)
+    assert.deepEqual([first.minionLevel, first.stage, first.scale, first.maxHealth], [2, 1, 1.3, 200])
+    assert.equal(first.health, 200)
+    assert.equal(players.get(minionIds[1]!)?.minionLevel, 1)
+})
+
+test('fleet upgrades reject incomplete fleets, insufficient diamonds and maxed levels without charge', () => {
+    // Arrange
+    const incomplete = setup(makeShip({ diamonds: 10 }))
+    const poor = setup(makeShip({ diamonds: 4, gold: 400 }))
+    const maxed = setup(makeShip({ diamonds: 100, gold: 400 }), 120)
+    for (let index = 0; index < 5; index++) {
+        poor.fleet.hire('owner')
+        maxed.fleet.hire('owner')
+    }
+    for (let level = 1; level < loadGameConfig(undefined, null).ships.sailShip.stages.length; level++) {
+        for (let minionIndex = 0; minionIndex < 5; minionIndex++) maxed.fleet.upgrade('owner')
+    }
+
+    // Act
+    const incompleteResult = incomplete.fleet.upgrade('owner')
+    const poorResult = poor.fleet.upgrade('owner')
+    const maxedResult = maxed.fleet.upgrade('owner')
+
+    // Assert
+    assert.deepEqual(incompleteResult, { ok: false, reason: 'fleet_incomplete' })
+    assert.deepEqual(poorResult, { ok: false, reason: 'insufficient_diamonds' })
+    assert.deepEqual(maxedResult, { ok: false, reason: 'max_level' })
+    assert.equal(incomplete.owner.diamonds, 10)
+    assert.equal(poor.owner.diamonds, 4)
+    assert.equal(maxed.owner.diamonds, 50)
+})
+
+test('fleet upgrade cap follows the configured class stage count', () => {
+    // Arrange
+    const stages = loadGameConfig(undefined, null).ships.sailShip.stages.slice(0, 2)
+    const { owner, fleet } = setup(makeShip({ stage: 1, gold: 300, diamonds: 25 }), 120, stages)
+    for (let index = 0; index < 5; index++) fleet.hire('owner')
+
+    // Act
+    const upgrades = Array.from({ length: 5 }, () => fleet.upgrade('owner'))
+    const maxLevel = fleet.upgrade('owner')
+
+    // Assert
+    assert.ok(upgrades.every((result) => result.ok && result.level === stages.length))
+    assert.deepEqual(maxLevel, { ok: false, reason: 'max_level' })
+    assert.equal(owner.diamonds, 0)
 })
 
 test('followers choose a clear waypoint around an island', () => {
@@ -156,23 +220,23 @@ test('a minion collects gold for its owner without growing', () => {
   assert.equal(minion.stage, 0)
 })
 
-test('a basic minion fires one cannonball even when its class has multiple stage-one cannons', () => {
+test('minion volleys use the cannon count for the current level', () => {
   // Arrange
   const stages = loadGameConfig(undefined, null).ships.sailShip.stages.map((stage, index) =>
     index === 0 ? { ...stage, cannons: 3 } : stage)
-  const minion = makeShip({ minionLevel: 1, gold: 0, stage: 0, scale: 1 })
-  const players = new Map([['minion', minion]])
-  const projectiles = new Map<string, Projectile>()
-  const combat = createCombat(players, projectiles,
-    () => ({ ownerId: '', weaponId: '', x: 0, z: 0, angle: 0 }),
-    () => {}, 120, new Map(), () => {}, stages)
-
-  // Act
-  const result = combat.fire('minion', 0)
+    const volleySizes = [1, 2, 3].map((level) => {
+        const minion = makeShip({ minionLevel: level, gold: 0, stage: level - 1, scale: 1 })
+        const players = new Map([['minion', minion]])
+        const projectiles = new Map<string, Projectile>()
+        const combat = createCombat(players, projectiles,
+            () => ({ ownerId: '', weaponId: '', x: 0, z: 0, angle: 0 }),
+            () => { }, 120, new Map(), () => { }, stages)
+      const result = combat.fire('minion', 0)
+      return [result, projectiles.size]
+  })
 
   // Assert
-  assert.equal(result, 'fired')
-  assert.equal(projectiles.size, 1)
+    assert.deepEqual(volleySizes, [['fired', 3], ['fired', 2], ['fired', 3]])
 })
 
 test('followers can route around a polygon island using successive clear waypoints', () => {
