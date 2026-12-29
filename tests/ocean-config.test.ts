@@ -31,7 +31,8 @@ test('server configuration sets shared map limits and gold count, not client opt
   })
   await writeFile(file, JSON.stringify(loadGameConfig(undefined, null)))
   await writeFile(localFile, JSON.stringify({
-    mapSize: 40, goldCount: 3, weather: { wind: { chance: 0 } },
+    map: { size: 40, islandsCount: 1, landCoverage: 0.1, seed: 7 },
+    goldCount: 3, weather: { wind: { chance: 0 } },
   }))
   const config = loadGameConfig(pathToFileURL(file))
   const server = createGameServer(config)
@@ -46,19 +47,36 @@ test('server configuration sets shared map limits and gold count, not client opt
   })
 
   const first = await client.joinOrCreate('ocean', {
-    name: 'First', gameConfig: { mapSize: 2000, goldCount: 100 },
+    name: 'First', gameConfig: { map: { size: 2000 }, goldCount: 100 },
   })
   rooms.push(first)
   const second = await client.joinOrCreate('ocean', { name: 'Second' })
   rooms.push(second)
   await waitFor(() => first.state?.coins?.size === 3 && second.state?.coins?.size === 3 &&
-    first.state?.worldSize === 40 && second.state?.worldSize === 40, 'shared configuration')
+    first.state?.worldSize === 40 && second.state?.worldSize === 40 &&
+    first.state?.islands?.size === 1 && second.state?.islands?.size === 1 &&
+    first.state.islands.get('0')?.points?.length === 40 &&
+    second.state.islands.get('0')?.points?.length === 40, 'shared map configuration')
+  assert.equal(first.state.mapSeed, 7)
+  assert.equal(second.state.mapSeed, 7)
+  assert.deepEqual([...first.state.islands.values()].map(({ x, z, radius }) => [x, z, radius]),
+    [...second.state.islands.values()].map(({ x, z, radius }) => [x, z, radius]))
+  assert.deepEqual([...first.state.islands.get('0').points].map(({ x, z }) => [x, z]),
+    [...second.state.islands.get('0').points].map(({ x, z }) => [x, z]))
   for (const coin of first.state.coins.values()) {
     assert.ok(Math.abs(coin.x) <= 18 && Math.abs(coin.z) <= 18)
   }
 
   const serverRoom = matchMaker.getLocalRoomById(first.roomId)
   assert.ok(serverRoom instanceof OceanRoom)
+  const serverIsland = serverRoom.state.islands.get('0')
+  assert.ok(serverIsland)
+  const late = await client.joinOrCreate('ocean', { name: 'Late' })
+  rooms.push(late)
+  await waitFor(() => late.state?.islands?.get('0')?.points?.length === 40, 'late island snapshot')
+  const actualPoints = [...late.state.islands.get('0').points].map(({ x, z }) => [x, z])
+  const expectedPoints = [...serverIsland.points].map(({ x, z }) => [x, z])
+  assert.deepEqual(actualPoints, expectedPoints)
   const ship = serverRoom.state.players.get(first.sessionId)
   assert.ok(ship)
   ship.x = 17
@@ -80,6 +98,7 @@ test('local ship stages control growth, movement and volleys on the server', asy
   })
   await writeFile(file, JSON.stringify(loadGameConfig(undefined, null)))
   await writeFile(localFile, JSON.stringify({
+    map: { islandsCount: 0, landCoverage: 0 },
     goldCount: 1,
     chests: { count: 0 },
     weather: { wind: { chance: 0 } },

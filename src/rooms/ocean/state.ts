@@ -41,6 +41,18 @@ export const Iceberg = schema({
   ttlSeconds: t.float32(),
 })
 
+export const IslandPoint = schema({
+  x: t.float64(),
+  z: t.float64(),
+})
+
+export const Island = schema({
+  x: t.float64(),
+  z: t.float64(),
+  radius: t.float64(),
+  points: t.array(IslandPoint),
+})
+
 export const Hurricane = schema({
   x: t.number(),
   z: t.number(),
@@ -65,7 +77,9 @@ export const Weather = schema({
 
 export const OceanState = schema({
   worldSize: t.number(),
+  mapSeed: t.uint32(),
   weather: t.ref(Weather),
+  islands: t.map(Island),
   players: t.map(Player).view(),
   coins: t.map(GoldCoin).view(),
   chests: t.map(Chest).view(),

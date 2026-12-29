@@ -179,7 +179,7 @@ test('debug hurricane follows the requester, is shared and can be replaced', asy
     const natural = first.state.weather.hurricanes.get(id)
     assert.ok(natural.category >= 1 && natural.category <= 5)
     assert.equal(natural.angularVelocity, 0.16 * natural.category)
-    assert.ok(Math.abs(natural.x) <= config.mapSize / 2 && Math.abs(natural.z) <= config.mapSize / 2)
+    assert.ok(Math.abs(natural.x) <= config.map.size / 2 && Math.abs(natural.z) <= config.map.size / 2)
     const observed = second.state.weather.hurricanes.get(id)
     for (const field of ['x', 'z', 'eyeRadius', 'wallRadius', 'outerRadius', 'category', 'angularVelocity']) {
       assert.equal(observed[field], natural[field])
@@ -257,7 +257,8 @@ test('debug teleport moves only the requesting ship safely and synchronizes all 
   t.mock.method(console, 'info', () => {})
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
-    ...config, goldCount: 0, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
+    ...config, map: { ...config.map, size: 240, islandsCount: 0, landCoverage: 0 },
+    goldCount: 0, weather: { wind: { ...config.weather.wind, chance: 0 }, sunny: { chance: 1 } },
     ships: { ...config.ships, sailShip: { ...config.ships.sailShip, windResponse: 0 } },
     chests: { ...config.chests, count: 0 },
   }, true)
@@ -291,7 +292,7 @@ test('debug teleport moves only the requesting ship safely and synchronizes all 
   assert.equal(rejected[0].reason, 'invalid_direction')
   assert.equal(events.length, 0)
 
-  const limit = config.mapSize / 2 - 2 * ship.scale
+  const limit = room.state.worldSize / 2 - 2 * ship.scale
   const otherPosition = { x: other.x, z: other.z }
   target.send('move', { forward: 1, turn: 0 })
   await delay(200)
@@ -317,6 +318,6 @@ test('debug teleport moves only the requesting ship safely and synchronizes all 
   target.send('debug_teleport', { direction: 'south' })
   await waitFor(() => events.length === 5 && seen.length === 5, 'teleport around chest')
   assert.notDeepEqual([ship.x, ship.z], [0, limit])
-  assert.ok(isShipPositionFree(ship, [other], [chest], config.mapSize / 2))
+  assert.ok(isShipPositionFree(ship, [other], [chest], room.state.worldSize / 2, room['worldCircles']()))
   assert.ok(ship.z > limit - 10)
 })

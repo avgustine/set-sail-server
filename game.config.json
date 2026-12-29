@@ -1,5 +1,10 @@
 {
-  "mapSize": 240,
+  "map": {
+    "generation": "random",
+    "size": 400,
+    "islandsCount": 2,
+    "landCoverage": 0.3
+  },
   "goldCount": 50,
   "ships": {
     "sailShip": {

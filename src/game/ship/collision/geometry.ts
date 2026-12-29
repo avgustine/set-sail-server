@@ -1,4 +1,5 @@
 import { CHEST_HALF_LENGTH, CHEST_HALF_WIDTH } from '../../world-rewards/chests.ts'
+import { pointTouchesPolygon, sweepPolygon } from './polygon.ts'
 
 export interface Point {
   x: number
@@ -7,6 +8,7 @@ export interface Point {
 
 export interface CircleObstacle extends Point {
   radius: number
+  points?: readonly Point[]
 }
 
 export interface CollisionShip extends Point {
@@ -89,9 +91,60 @@ export function isShipPositionFree(
     if (overlaps(box, chestBox(chest))) return false
   }
   for (const circle of circles) {
-    if (overlapsCircle(box, circle)) return false
+    if (circle.points
+      ? pointTouchesPolygon(ship, circle, (Math.hypot(SHIP_HALF_WIDTH, SHIP_HALF_LENGTH) + SHIP_CENTER_OFFSET) * ship.scale)
+      : overlapsCircle(box, circle)) return false
   }
   return true
+}
+
+export function movingCircleCollision(
+  start: Point, dx: number, dz: number, circle: CircleObstacle, movingRadius: number,
+): { time: number, normal: Point } | undefined {
+  if (circle.points) return sweepPolygon(start, dx, dz, circle, movingRadius)
+  const fromCircle = { x: start.x - circle.x, z: start.z - circle.z }
+  const combinedRadius = circle.radius + movingRadius
+  const a = dx * dx + dz * dz
+  if (a <= EPSILON) return undefined
+  const c = fromCircle.x * fromCircle.x + fromCircle.z * fromCircle.z - combinedRadius * combinedRadius
+  if (c <= 0) {
+    const distance = Math.hypot(fromCircle.x, fromCircle.z)
+    if (distance <= EPSILON) return undefined
+    const normal = { x: -fromCircle.x / distance, z: -fromCircle.z / distance }
+    return dx * normal.x + dz * normal.z > EPSILON ? { time: 0, normal } : undefined
+  }
+  const b = 2 * (fromCircle.x * dx + fromCircle.z * dz)
+  const discriminant = b * b - 4 * a * c
+  if (discriminant < 0) return undefined
+  const time = (-b - Math.sqrt(discriminant)) / (2 * a)
+  if (time < -EPSILON || time > 1 + EPSILON) return undefined
+  const hitX = fromCircle.x + dx * time
+  const hitZ = fromCircle.z + dz * time
+  const distance = Math.hypot(hitX, hitZ)
+  if (distance <= EPSILON) return undefined
+  return {
+    time: Math.max(0, time),
+    normal: { x: -hitX / distance, z: -hitZ / distance },
+  }
+}
+
+export function segmentCircleIntersectionTime(
+  start: Point, end: Point, circle: CircleObstacle, clearance = 0,
+): number | undefined {
+  const dx = end.x - start.x
+  const dz = end.z - start.z
+  if (circle.points) return sweepPolygon(start, dx, dz, circle, clearance)?.time
+  const combinedRadius = circle.radius + clearance
+  const fromCircle = { x: start.x - circle.x, z: start.z - circle.z }
+  const c = fromCircle.x * fromCircle.x + fromCircle.z * fromCircle.z - combinedRadius * combinedRadius
+  if (c <= 0) return 0
+  const a = dx * dx + dz * dz
+  if (a <= EPSILON) return undefined
+  const b = 2 * (fromCircle.x * dx + fromCircle.z * dz)
+  const discriminant = b * b - 4 * a * c
+  if (discriminant < 0) return undefined
+  const time = (-b - Math.sqrt(discriminant)) / (2 * a)
+  return time >= -EPSILON && time <= 1 + EPSILON ? Math.max(0, time) : undefined
 }
 
 export function sweep(first: Box, second: Box, dx: number, dz: number): { time: number, normal: Point } | undefined {
@@ -138,6 +191,7 @@ export function sweep(first: Box, second: Box, dx: number, dz: number): { time: 
 
 export function isShipPathClear(
   ship: CollisionShip, destination: Point, players: Iterable<CollisionShip>, chests: Iterable<Point>,
+  circles: Iterable<CircleObstacle> = [],
 ): boolean {
   const dx = destination.x - ship.x
   const dz = destination.z - ship.z
@@ -148,6 +202,10 @@ export function isShipPathClear(
   }
   for (const chest of chests) {
     if (sweep(box, chestBox(chest), dx, dz)) return false
+  }
+  const shipRadius = (Math.hypot(0.85, 2.1) + 0.5) * ship.scale
+  for (const circle of circles) {
+    if (movingCircleCollision(ship, dx, dz, circle, shipRadius)) return false
   }
   return true
 }

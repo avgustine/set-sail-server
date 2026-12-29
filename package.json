@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "scripts": {
     "test": "node --test tests/*.test.ts",
-    "dev": "SET_SAIL_DEBUG=1 node --watch src/index.ts",
+    "dev": "cross-env SET_SAIL_DEBUG=1 HOST=0.0.0.0 node --watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
     "start:debug": "npm run build && pm2 startOrRestart ecosystem.config.json --env debug --update-env",
@@ -23,6 +23,7 @@
   "devDependencies": {
     "@colyseus/sdk": "^0.18.10",
     "@types/node": "^24.19.5",
+    "cross-env": "^10.1.0",
     "typescript": "^7.1.2"
   }
 }

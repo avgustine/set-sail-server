@@ -21,6 +21,7 @@ test('clients receive only nearby entities while leaderboards remain global', as
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config,
+    map: { ...config.map, islandsCount: 0, landCoverage: 0 },
     bots: { ...config.bots, enabled: false, count: 0 },
     weather: {
       ...config.weather,
@@ -57,8 +58,8 @@ test('clients receive only nearby entities while leaderboards remain global', as
   await waitFor(() => first.state?.players?.has(first.sessionId) && second.state?.players?.has(second.sessionId),
     'own ships')
 
-  const firstPosition = -config.mapSize * 0.35
-  const secondPosition = config.mapSize * 0.35
+  const firstPosition = -config.map.size * 0.35
+  const secondPosition = config.map.size * 0.35
   const firstNearbyPosition = firstPosition + 20
   const secondNearbyPosition = secondPosition - 20
   firstPlayer.x = firstPosition

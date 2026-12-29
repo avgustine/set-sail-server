@@ -22,8 +22,9 @@ import {
   collectGold, createGoldDrops, findGoldSpawn, getDeathGoldDropCount, grantGold, updateGoldDrops,
   type ScatteringCoin,
 } from '../../game/world-rewards/gold.ts'
+import { generateIslands } from '../../game/world-generation/islands.ts'
 import { logPlayerConnected, logPlayerHit, logWeatherChanged } from '../../logging/game-events.ts'
-import { Chest, GoldCoin, Iceberg, OceanState, Player, Projectile } from './state.ts'
+import { Chest, GoldCoin, Iceberg, Island, IslandPoint, OceanState, Player, Projectile } from './state.ts'
 
 interface TimedInput {
   movement: MovementInput
@@ -82,6 +83,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
   private fire!: ReturnType<typeof createFireSystem>
   private lightning!: ReturnType<typeof createLightningSystem>
   private regularCoins = new Set<string>()
+  private islandCircles: CircleObstacle[] = []
   private scatteringCoins = new Map<string, ScatteringCoin>()
   private gameConfig!: GameConfig
   private worldHalfSize!: number
@@ -91,8 +93,24 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
 
   onCreate({ gameConfig, debug = false }: { gameConfig: GameConfig, debug?: boolean }): void {
     this.gameConfig = gameConfig
-    this.worldHalfSize = gameConfig.mapSize / 2
-    this.state.worldSize = gameConfig.mapSize
+    this.worldHalfSize = gameConfig.map.size / 2
+    this.state.worldSize = gameConfig.map.size
+    const generatedMap = generateIslands(gameConfig.map)
+    this.state.mapSeed = generatedMap.seed
+    for (const [index, generated] of generatedMap.islands.entries()) {
+      const island = new Island()
+      island.x = generated.x
+      island.z = generated.z
+      island.radius = generated.radius
+      for (const point of generated.points) {
+        const vertex = new IslandPoint()
+        vertex.x = point.x
+        vertex.z = point.z
+        island.points.push(vertex)
+      }
+      this.state.islands.set(String(index), island)
+      this.islandCircles.push(generated)
+    }
     this.icebergs = createIcebergSystem(
       this.state.icebergs, gameConfig.events.iceberg, () => this.state.players,
       () => this.state.chests.values(), this.worldHalfSize, () => new Iceberg(),
@@ -113,7 +131,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     this.chests = createChestSystem(
       this.state.chests, () => this.state.players.values(), gameConfig.chests.count,
       gameConfig.chests.respawnSeconds, this.worldHalfSize, () => new Chest(),
-      (x, z) => this.dropGold(x, z),
+      (x, z) => this.dropGold(x, z), Math.random, this.islandCircles,
     )
     this.combat = createCombat(
       this.state.players, this.state.projectiles, () => new Projectile(),
@@ -124,6 +142,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         this.chests.hit(id, performance.now())
       },
       gameConfig.ships.sailShip.stages,
+      this.islandCircles,
     )
     this.chests.update(performance.now())
     this.replenishGold(performance.now())
@@ -167,7 +186,10 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
         return
       }
       const others = [...this.state.players.values()].filter((other) => other !== player)
-      if (!grantGold(player, 25, others, this.worldHalfSize, gameConfig.ships.sailShip.stages, this.state.chests.values())) {
+      if (!grantGold(
+        player, 25, others, this.worldHalfSize, gameConfig.ships.sailShip.stages,
+        this.state.chests.values(), this.islandCircles,
+      )) {
         client.send('debug_rejected', { reason: 'no_space' })
       }
     })
@@ -209,7 +231,8 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       }
       const others = [...this.state.players.values()].filter((other) => other !== player)
       const position = findFreePosition(
-        destination, others, this.state.chests.values(), this.worldHalfSize, this.icebergCircles(),
+        destination, others, this.state.chests.values(), this.worldHalfSize,
+        this.worldCircles(),
       )
       if (!position) {
         client.send('debug_rejected', { reason: 'no_space' })
@@ -260,12 +283,16 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
           windVelocity,
         })
       })
-      moveShips(this.state.players, this.state.chests.values(), inputs, dt, this.worldHalfSize)
+      moveShips(
+        this.state.players, this.state.chests.values(), inputs, dt, this.worldHalfSize, this.worldCircles(),
+      )
       for (const [id, input] of inputs) this.movementSpeeds.set(id, input.speed)
       for (const id of this.bots.keys()) {
         const bot = this.state.players.get(id)
         if (!bot) throw new Error(`Missing bot: ${id}`)
-        if (hasTargetAhead(id, bot, this.state.players, this.state.chests.values())) this.combat.fire(id, now)
+        if (hasTargetAhead(id, bot, this.state.players, this.state.chests.values(), this.islandCircles)) {
+          this.combat.fire(id, now)
+        }
       }
       this.combat.update(dt)
       this.fire.update(now)
@@ -277,6 +304,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       const collected = collectGold(
         this.state.coins, this.state.players, this.worldHalfSize, gameConfig.ships.sailShip.stages,
         this.state.chests.values(), this.scatteringCoins,
+        this.islandCircles,
       )
       for (const id of collected) this.regularCoins.delete(id)
       this.replenishGold(now)
@@ -333,13 +361,13 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     player.burning = false
     player.frozen = false
     player.weaponId = CANNON.id
-    const icebergCircles = this.icebergCircles()
+    const circles = this.worldCircles()
     const position = randomSpawn
       ? findBotSpawn(
-        player, this.state.players.values(), this.state.chests.values(), this.worldHalfSize, Math.random, icebergCircles,
+        player, this.state.players.values(), this.state.chests.values(), this.worldHalfSize, Math.random, circles,
       )
       : findFreePosition(
-        player, this.state.players.values(), this.state.chests.values(), this.worldHalfSize, icebergCircles,
+        player, this.state.players.values(), this.state.chests.values(), this.worldHalfSize, circles,
       )
     if (!position) return undefined
     player.x = position.x
@@ -347,10 +375,13 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
     return player
   }
 
-  private icebergCircles(exclude?: Pick<IcebergEntity, 'x' | 'z' | 'radius'>): CircleObstacle[] {
-    return [...this.state.icebergs.values()]
-      .filter((iceberg) => iceberg !== exclude)
-      .map(({ x, z, radius }) => ({ x, z, radius }))
+  private worldCircles(excludeIceberg?: Pick<IcebergEntity, 'x' | 'z' | 'radius'>): CircleObstacle[] {
+    return [
+      ...this.islandCircles,
+      ...[...this.state.icebergs.values()]
+        .filter((iceberg) => iceberg !== excludeIceberg)
+        .map(({ x, z, radius }) => ({ x, z, radius })),
+    ]
   }
 
   private onIcebergCollision(
@@ -361,7 +392,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
 
     const otherPlayers = [...this.state.players.values()].filter((other) => other !== player)
     const chests = [...this.state.chests.values()]
-    const otherIcebergs = this.icebergCircles(iceberg)
+    const otherCircles = this.worldCircles(iceberg)
     const minimumSeparation = iceberg.radius + shipCollisionRadius(player.scale) + 0.25
     const distance = Math.max(0, minimumSeparation - Math.hypot(player.x - iceberg.x, player.z - iceberg.z))
     for (let extraDistance = 0; extraDistance <= 2; extraDistance += 0.5) {
@@ -373,7 +404,9 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
       }
       clampShipPosition(destination, this.worldHalfSize)
       if (Math.hypot(destination.x - iceberg.x, destination.z - iceberg.z) < minimumSeparation) continue
-      if (!isShipPositionFree(destination, otherPlayers, chests, this.worldHalfSize, otherIcebergs)) continue
+      if (!isShipPositionFree(
+        destination, otherPlayers, chests, this.worldHalfSize, otherCircles,
+      )) continue
       player.x = destination.x
       player.z = destination.z
       break
@@ -560,7 +593,7 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
   private replenishGold(now: number): void {
     if (now < this.nextGoldSpawnAttempt) return
     while (this.regularCoins.size < this.gameConfig.goldCount) {
-      const position = findGoldSpawn(this.state.players.values(), this.worldHalfSize)
+      const position = findGoldSpawn(this.state.players.values(), this.worldHalfSize, Math.random, this.islandCircles)
       if (!position) {
         console.error('Unable to find a gold spawn location; retrying in one second')
         this.nextGoldSpawnAttempt = now + 1000
@@ -577,14 +610,16 @@ export class OceanRoom extends Room<{ state: InstanceType<typeof OceanState>, cl
 
   private dropGold(x: number, z: number): void {
     const { rewardMin, rewardMax } = this.gameConfig.chests
-    this.addScatteringCoins(createGoldDrops(x, z, this.worldHalfSize, rewardMin, rewardMax))
+    this.addScatteringCoins(createGoldDrops(
+      x, z, this.worldHalfSize, rewardMin, rewardMax, Math.random, this.islandCircles,
+    ))
   }
 
   private dropPlayerGold(player: InstanceType<typeof Player>): void {
     const count = getDeathGoldDropCount(player.gold)
     player.gold = Math.max(0, player.gold - count)
     this.addScatteringCoins(createGoldDrops(
-      player.x, player.z, this.worldHalfSize, count, count,
+      player.x, player.z, this.worldHalfSize, count, count, Math.random, this.islandCircles,
     ))
   }
 

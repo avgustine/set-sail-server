@@ -19,7 +19,10 @@ async function waitFor(predicate: () => boolean, description: string): Promise<v
 
 test('clients see authoritative ship and chest collisions', async (t) => {
   const config = loadGameConfig(undefined, null)
-  const server = createGameServer({ ...config, goldCount: 0, chests: { ...config.chests, count: 1 } })
+  const server = createGameServer({
+    ...config, map: { ...config.map, islandsCount: 0, landCoverage: 0 },
+    goldCount: 0, chests: { ...config.chests, count: 1 },
+  })
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()
   assert.ok(address && typeof address !== 'string')

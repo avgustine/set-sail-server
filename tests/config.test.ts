@@ -23,18 +23,25 @@ test('server rejects invalid ports and empty hosts', () => {
 test('game config accepts zero counts and validates all settings', () => {
   const config = loadGameConfig(undefined, null)
   assert.deepEqual(parseGameConfig({
-    ...config, goldCount: 0, mapSize: 40,
+    ...config, goldCount: 0, map: { ...config.map, size: 40, islandsCount: 0, landCoverage: 0 },
     chests: { count: 3, respawnSeconds: 0.5, rewardMin: 0, rewardMax: 5 },
     bots: { ...config.bots, enabled: true, count: 4, respawnSeconds: 0.5 },
   }), {
-    mapSize: 40, goldCount: 0, ships: config.ships, weather: config.weather, events: config.events,
+    map: { ...config.map, size: 40, islandsCount: 0, landCoverage: 0 },
+    goldCount: 0, ships: config.ships, weather: config.weather, events: config.events,
     chests: { count: 3, respawnSeconds: 0.5, rewardMin: 0, rewardMax: 5 },
     bots: { ...config.bots, enabled: true, count: 4, respawnSeconds: 0.5 },
   })
 
   for (const value of [
-    { ...config, mapSize: 19 },
-    { ...config, mapSize: 10001 },
+    { ...config, map: { ...config.map, size: 19 } },
+    { ...config, map: { ...config.map, size: 10001 } },
+    { ...config, map: { ...config.map, generation: 'preset' } },
+    { ...config, map: { ...config.map, islandsCount: 101 } },
+    { ...config, map: { ...config.map, landCoverage: -0.1 } },
+    { ...config, map: { ...config.map, landCoverage: 0.6 } },
+    { ...config, map: { ...config.map, islandsCount: 0 } },
+    { ...config, map: { ...config.map, seed: -1 } },
     { ...config, goldCount: -1 },
     { ...config, goldCount: 1.5 },
     { ...config, goldCount: 10001 },

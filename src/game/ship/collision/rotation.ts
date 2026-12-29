@@ -1,9 +1,11 @@
-import { isShipPathClear, maxTurnShift, type CollisionShip, type Point } from './geometry.ts'
+import {
+  isShipPathClear, maxTurnShift, type CircleObstacle, type CollisionShip, type Point,
+} from './geometry.ts'
 import { findFreeTurnPosition } from './position.ts'
 
 export function rotateShip(
   ship: CollisionShip, targetAngle: number, players: Iterable<CollisionShip>, chests: Iterable<Point>,
-  worldHalfSize: number,
+  worldHalfSize: number, circles: readonly CircleObstacle[] = [],
 ): void {
   const otherShips = [...players].filter((other) => other !== ship)
   const chestList = [...chests]
@@ -13,10 +15,10 @@ export function rotateShip(
   const increment = difference / steps
   for (let step = 0; step < steps; step++) {
     const targetAngle = ship.angle + increment
-    const position = findFreeTurnPosition(ship, targetAngle, otherShips, chestList, worldHalfSize)
+    const position = findFreeTurnPosition(ship, targetAngle, otherShips, chestList, worldHalfSize, circles)
     const maxShift = maxTurnShift(ship, increment)
     if (!position || Math.hypot(position.x - ship.x, position.z - ship.z) > maxShift ||
-        !isShipPathClear(ship, position, otherShips, chestList)) break
+      !isShipPathClear(ship, position, otherShips, chestList, circles)) break
     ship.x = position.x
     ship.z = position.z
     ship.angle = targetAngle
@@ -26,6 +28,7 @@ export function rotateShip(
 
 export function aimShip(
   ship: CollisionShip, angle: number, players: Iterable<CollisionShip>, chests: Iterable<Point>, worldHalfSize: number,
+  circles: readonly CircleObstacle[] = [],
 ): void {
-  rotateShip(ship, angle, players, chests, worldHalfSize)
+  rotateShip(ship, angle, players, chests, worldHalfSize, circles)
 }

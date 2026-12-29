@@ -19,8 +19,17 @@ export interface WindConfig {
 
 export type WeatherConfig = Record<string, { chance: number }> & { wind: WindConfig }
 
+export interface MapConfig {
+  generation: 'random'
+  name?: string
+  size: number
+  islandsCount: number
+  landCoverage: number
+  seed?: number
+}
+
 export interface GameConfig {
-  mapSize: number
+  map: MapConfig
   goldCount: number
   ships: {
     sailShip: { stages: ShipStageConfig[], windResponse: number }
@@ -116,7 +125,29 @@ function parseWindConfig(value: unknown): WindConfig {
 }
 
 export function parseGameConfig(value: unknown): GameConfig {
-  const config = record(value, 'game', ['mapSize', 'goldCount', 'ships', 'weather', 'events', 'chests', 'bots'])
+  const config = record(value, 'game', ['map', 'goldCount', 'ships', 'weather', 'events', 'chests', 'bots'])
+  const map = record(config.map, 'map', ['generation', 'name', 'size', 'islandsCount', 'landCoverage', 'seed'])
+  if (map.generation !== 'random') {
+    throw new TypeError('map.generation must be "random"; preset generation is not implemented yet')
+  }
+  if (map.name !== undefined &&
+    (typeof map.name !== 'string' || map.name.trim().length === 0 || map.name.trim().length > 64)) {
+    throw new TypeError('map.name must contain 1 to 64 characters when specified')
+  }
+  const mapConfig: MapConfig = {
+    generation: 'random',
+    ...(map.name === undefined ? {} : { name: (map.name as string).trim() }),
+    size: integer(map.size, 'map.size', 20, 10000),
+    islandsCount: integer(map.islandsCount, 'map.islandsCount', 0, 100),
+    landCoverage: nonNegativeNumber(map.landCoverage, 'map.landCoverage'),
+    ...(map.seed === undefined ? {} : { seed: integer(map.seed, 'map.seed', 0, 0xffff_ffff) }),
+  }
+  if (mapConfig.landCoverage > 0.5) {
+    throw new RangeError('map.landCoverage must not exceed 0.5')
+  }
+  if ((mapConfig.islandsCount === 0) !== (mapConfig.landCoverage === 0)) {
+    throw new RangeError('map.islandsCount and map.landCoverage must both be zero or both be positive')
+  }
   const events = record(config.events, 'events', ['hurricane', 'iceberg'])
   const hurricane = record(events.hurricane, 'events.hurricane', ['count', 'rarity', 'categoryUpTo'])
   const iceberg = record(events.iceberg, 'events.iceberg', ['count', 'rarity', 'ttlSeconds', 'boundSpawn'])
@@ -201,7 +232,7 @@ export function parseGameConfig(value: unknown): GameConfig {
   const rewardMax = integer(chests.rewardMax, 'chests.rewardMax', 0, 10000)
   if (rewardMin > rewardMax) throw new RangeError('chests.rewardMin must not exceed chests.rewardMax')
   return {
-    mapSize: integer(config.mapSize, 'mapSize', 20, 10000),
+    map: mapConfig,
     goldCount: integer(config.goldCount, 'goldCount', 0, 10000),
     ships: { sailShip: { stages, windResponse } },
     weather,

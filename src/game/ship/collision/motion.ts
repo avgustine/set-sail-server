@@ -1,5 +1,7 @@
 import { clampShipPosition, targetHeading, type MotionCommand } from '../movement.ts'
-import { chestBox, EPSILON, shipBox, sweep, type CollisionShip, type Point } from './geometry.ts'
+import {
+  chestBox, EPSILON, movingCircleCollision, shipBox, sweep, type CircleObstacle, type CollisionShip, type Point,
+} from './geometry.ts'
 import { rotateShip } from './rotation.ts'
 
 interface MovingShip {
@@ -49,6 +51,7 @@ function resolveContact(contact: Contact): void {
 export function moveShips(
   players: ReadonlyMap<string, CollisionShip>, chests: Iterable<Point>,
   inputs: ReadonlyMap<string, MotionCommand>, delta: number, worldHalfSize: number,
+  circles: readonly CircleObstacle[] = [],
 ): void {
   const ordered = [...players].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
   const ships = ordered.map(([, ship]) => ship)
@@ -57,7 +60,7 @@ export function moveShips(
     const input = inputs.get(id)
     if (!input) continue
     const angle = targetHeading(ship.angle, input.movement, input.turnSpeed, delta)
-    rotateShip(ship, angle, ships, obstacles, worldHalfSize)
+    rotateShip(ship, angle, ships, obstacles, worldHalfSize, circles)
   }
   const moving: MovingShip[] = ordered.map(([id, ship]) => {
     const input = inputs.get(id)
@@ -91,6 +94,13 @@ export function moveShips(
       }
       for (const chest of obstacles) {
         const hit = sweep(firstBox, chestBox(chest), first.dx * remaining, first.dz * remaining)
+        if (hit) consider({ ...hit, first })
+      }
+      const movingRadius = (Math.hypot(0.85, 2.1) + 0.5) * first.ship.scale
+      for (const circle of circles) {
+        const hit = movingCircleCollision(
+          first.ship, first.dx * remaining, first.dz * remaining, circle, movingRadius,
+        )
         if (hit) consider({ ...hit, first })
       }
       const limit = worldHalfSize - 2 * first.ship.scale

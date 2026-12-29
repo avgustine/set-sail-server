@@ -22,6 +22,7 @@ test('two clients share authoritative movement and disconnect cleanly', async (t
   const config = loadGameConfig(undefined, null)
   const server = createGameServer({
     ...config,
+    map: { ...config.map, islandsCount: 0, landCoverage: 0 },
     weather: {
       ...config.weather,
       wind: { ...config.weather.wind, chance: 0 },

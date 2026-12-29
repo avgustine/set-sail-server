@@ -1,3 +1,6 @@
+import type { CircleObstacle } from '../ship/collision/geometry.ts'
+import { isPointOnWater } from '../world-generation/islands.ts'
+
 interface Position {
   x: number
   z: number
@@ -26,6 +29,7 @@ export function createChestSystem(
   createChest: () => Chest,
   onDestroyed: (x: number, z: number) => void,
   random: () => number = Math.random,
+  circles: readonly CircleObstacle[] = [],
 ) {
   const pending = Array<number>(count).fill(0)
   let nextChestId = 0
@@ -57,6 +61,7 @@ export function createChestSystem(
           }
         }
         if (blocked) continue
+        if (!isPointOnWater(x, z, circles, Math.hypot(CHEST_HALF_WIDTH, CHEST_HALF_LENGTH))) continue
         position = { x, z }
         break
       }

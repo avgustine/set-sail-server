@@ -18,7 +18,10 @@ async function waitFor(predicate: () => boolean, description: string): Promise<v
 
 test('growth, volleys and late-join snapshots are authoritative across clients', { timeout: 15000 }, async (t) => {
   const config = loadGameConfig(undefined, null)
-  const server = createGameServer({ ...config, chests: { ...config.chests, count: 0 } })
+  const server = createGameServer({
+    ...config, map: { ...config.map, islandsCount: 0, landCoverage: 0 },
+    chests: { ...config.chests, count: 0 },
+  })
   await listenGameServer(server, 0, '127.0.0.1')
   const address = server.transport.server?.address()
   assert.ok(address && typeof address !== 'string')

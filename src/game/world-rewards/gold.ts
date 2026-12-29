@@ -1,4 +1,6 @@
 import { findFreePosition } from '../ship/collision/position.ts'
+import type { CircleObstacle } from '../ship/collision/geometry.ts'
+import { isPathOnWater, isPointOnWater } from '../world-generation/islands.ts'
 import { getShipStage } from '../ship/stages.ts'
 import type { ShipStageConfig } from '../../game-config.ts'
 
@@ -34,13 +36,13 @@ export function getDeathGoldDropCount(gold: number): number {
 
 export function grantGold(
   player: Collector, amount: number, others: Iterable<Collector>, worldHalfSize: number,
-  stages: readonly ShipStageConfig[], chests: Iterable<Position>,
+  stages: readonly ShipStageConfig[], chests: Iterable<Position>, circles: readonly CircleObstacle[] = [],
 ): boolean {
   if (!Number.isSafeInteger(amount) || amount <= 0) throw new RangeError('Gold amount must be a positive safe integer')
   const gold = player.gold + amount
   const stage = getShipStage(gold, stages)
   const position = stage.index === player.stage ? undefined : findFreePosition(
-    { x: player.x, z: player.z, angle: player.angle, scale: stage.scale }, others, chests, worldHalfSize,
+    { x: player.x, z: player.z, angle: player.angle, scale: stage.scale }, others, chests, worldHalfSize, circles,
   )
   if (stage.index !== player.stage && !position) return false
   player.gold = gold
@@ -59,6 +61,7 @@ export function collectGold(
   coins: Map<string, Position>, players: Map<string, Collector>, worldHalfSize: number, stages: readonly ShipStageConfig[],
   chests: Iterable<Position>,
   scattering?: Pick<ReadonlyMap<string, ScatteringCoin>, 'has'>,
+  circles: readonly CircleObstacle[] = [],
 ): string[] {
   const collected: string[] = []
   const obstacles = [...chests]
@@ -80,7 +83,7 @@ export function collectGold(
       if (!grantGold(
         winner, 1,
         [...players].filter(([id]) => id !== winnerId).map(([, player]) => player),
-        worldHalfSize, stages, obstacles,
+        worldHalfSize, stages, obstacles, circles,
       )) continue
       coins.delete(coinId)
       collected.push(coinId)
@@ -91,7 +94,7 @@ export function collectGold(
 
 export function createGoldDrops(
   x: number, z: number, worldHalfSize: number, rewardMin: number, rewardMax: number,
-  random: () => number = Math.random,
+  random: () => number = Math.random, circles: readonly CircleObstacle[] = [],
 ): ScatteringCoin[] {
   const count = rewardMin + Math.floor(random() * (rewardMax - rewardMin + 1))
   const rotation = random() * Math.PI * 2
@@ -99,10 +102,15 @@ export function createGoldDrops(
   return Array.from({ length: count }, (_, i) => {
     const angle = rotation + i * Math.PI * 2 / count
     const radius = 2.2 + random()
+    const candidate = {
+      x: Math.max(-limit, Math.min(limit, x + Math.cos(angle) * radius)),
+      z: Math.max(-limit, Math.min(limit, z + Math.sin(angle) * radius)),
+    }
+    const end = isPathOnWater({ x, z }, candidate, circles, 0.25) ? candidate : { x, z }
     return {
       startX: x, startZ: z,
-      endX: Math.max(-limit, Math.min(limit, x + Math.cos(angle) * radius)),
-      endZ: Math.max(-limit, Math.min(limit, z + Math.sin(angle) * radius)),
+      endX: end.x,
+      endZ: end.z,
       elapsed: 0,
     }
   })
@@ -127,13 +135,15 @@ export function findGoldSpawn(
   players: Iterable<Position>,
   worldHalfSize: number,
   random: () => number = Math.random,
+  circles: readonly CircleObstacle[] = [],
 ): Position | undefined {
   const positions = Array.from(players)
   const spawnLimit = worldHalfSize - 2
   for (let attempt = 0; attempt < 1000; attempt++) {
     const x = (random() * 2 - 1) * spawnLimit
     const z = (random() * 2 - 1) * spawnLimit
-    if (positions.every((player) => Math.hypot(player.x - x, player.z - z) >= SPAWN_DISTANCE)) {
+    if (isPointOnWater(x, z, circles, 0.55) &&
+      positions.every((player) => Math.hypot(player.x - x, player.z - z) >= SPAWN_DISTANCE)) {
       return { x, z }
     }
   }

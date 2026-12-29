@@ -2,6 +2,7 @@ import { getWeapon } from './weapons.ts'
 import { getShipStage } from '../ship/stages.ts'
 import { CHEST_HALF_LENGTH, CHEST_HALF_WIDTH, type Chest } from '../world-rewards/chests.ts'
 import type { ShipStageConfig } from '../../game-config.ts'
+import { segmentCircleIntersectionTime, type CircleObstacle } from '../ship/collision/geometry.ts'
 
 interface EntityMap<T> extends Iterable<[string, T]> {
   get(id: string): T | undefined
@@ -67,21 +68,26 @@ function intersectionTime(
 
 export function hasTargetAhead(
   id: string, player: CombatPlayer, players: Iterable<[string, CombatPlayer]>, chests: Iterable<Chest>,
+  circles: readonly CircleObstacle[] = [],
 ): boolean {
   const weapon = getWeapon(player.weaponId)
   const range = weapon.muzzleOffset * player.scale + weapon.speed * weapon.lifetime
   const endX = player.x - Math.sin(player.angle) * range
   const endZ = player.z - Math.cos(player.angle) * range
+  const targetIsReachable = (target: { x: number, z: number }, halfWidth: number, halfLength: number) => {
+    const time = intersectionTime(player.x, player.z, endX, endZ, target, halfWidth, halfLength, weapon.radius)
+    return time !== Infinity && circles.every((circle) =>
+      (segmentCircleIntersectionTime({ x: player.x, z: player.z }, { x: endX, z: endZ }, circle, weapon.radius)
+        ?? Infinity) > time,
+    )
+  }
   for (const [otherId, other] of players) {
-    if (otherId !== id && other.health > 0 && intersectionTime(
-      player.x, player.z, endX, endZ, other,
-      SHIP_HALF_WIDTH * other.scale, SHIP_HALF_LENGTH * other.scale, weapon.radius,
-    ) !== Infinity) return true
+    if (otherId !== id && other.health > 0 && targetIsReachable(
+      other, SHIP_HALF_WIDTH * other.scale, SHIP_HALF_LENGTH * other.scale,
+    )) return true
   }
   for (const chest of chests) {
-    if (intersectionTime(
-      player.x, player.z, endX, endZ, chest, CHEST_HALF_WIDTH, CHEST_HALF_LENGTH, weapon.radius,
-    ) !== Infinity) return true
+    if (targetIsReachable(chest, CHEST_HALF_WIDTH, CHEST_HALF_LENGTH)) return true
   }
   return false
 }
@@ -95,6 +101,7 @@ export function createCombat(
   chests: EntityMap<Chest>,
   onChestHit: (chestId: string, impact: ImpactPosition) => void,
   stages: readonly ShipStageConfig[],
+  circles: readonly CircleObstacle[] = [],
 ) {
   const lastShots = new Map<string, number>()
   const projectileData = new Map<string, ProjectileData>()
@@ -132,6 +139,11 @@ export function createCombat(
       const distance = weapon.speed * Math.min(delta, data.remaining)
       const endX = projectile.x - Math.sin(projectile.angle) * distance
       const endZ = projectile.z - Math.cos(projectile.angle) * distance
+      const islandTime = circles.reduce((nearest, circle) => Math.min(nearest,
+        segmentCircleIntersectionTime(
+          { x: data.startX, z: data.startZ }, { x: endX, z: endZ }, circle, weapon.radius,
+        ) ?? Infinity,
+      ), Infinity)
       let closestId: string | undefined
       let closestType: 'player' | 'chest' | undefined
       let closestTime = Infinity
@@ -157,6 +169,12 @@ export function createCombat(
           closestId = chestId
           closestType = 'chest'
         }
+      }
+
+      if (islandTime !== Infinity && islandTime <= closestTime) {
+        projectiles.delete(id)
+        projectileData.delete(id)
+        continue
       }
 
       if (closestId !== undefined) {
